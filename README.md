@@ -52,7 +52,12 @@ The module architecture securely isolates definitions structurally guaranteeing 
 graph TD
     A[Source Code <br/> <code>test.c</code>] --> B[Lexical Analyzer <br/> <code>lexer.py</code>]
     B -->|Stream of Tokens| C[Syntax Parser <br/> <code>mini_parser.py</code>]
+    
     C -->|Raw AST| D[Constant Optimizer <br/> <code>optimizer.py</code>]
+    C -->|AST Traversal| AI[AI Static Analyzer <br/> <code>heuristic_analyzer.py</code>]
+    
+    AI -.->|Auto-Fix Suggestions| A
+    
     D -->|Flattened AST| E[Semantic Analyzer <br/> <code>semantic.py</code>]
     E -->|Validated AST| F[IR Generator <br/> <code>ir_generator.py</code>]
     F -->|Opcodes/Bytecode| G[Virtual Machine <br/> <code>virtual_machine.py</code>]
@@ -60,7 +65,10 @@ graph TD
     
     classDef default fill:#1f2937,stroke:#6366f1,stroke-width:2px,color:#fff;
     classDef highlight fill:#4338ca,stroke:#8b5cf6,stroke-width:3px,color:#fff;
+    classDef ai_highlight fill:#0f766e,stroke:#14b8a6,stroke-width:3px,color:#fff;
+    
     class G highlight;
+    class AI ai_highlight;
 ```
 
 To compile and securely run `.c` sequence targets dynamically, you can utilize the new **React Web IDE** or cleanly boot native operations.
