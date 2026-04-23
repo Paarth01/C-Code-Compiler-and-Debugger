@@ -1,0 +1,216 @@
+"""
+Semantic Analysis Module
+========================
+Evaluates logical constraints post-syntax framing. Intercepts type violations,
+arity mismatches, and undefined closure accesses cleanly before passing validated
+execution arrays sequentially onto the Bytecode linking generators.
+"""
+
+from exceptions import SemanticError
+from ast_nodes import (
+    Program, VarDeclaration, Assignment, BinaryOp, UnaryOp, Literal, Identifier, ASTNode,
+    Block, IfStatement, WhileStatement, FunctionDeclaration, ReturnStatement, FunctionCall,
+    StructDeclaration, StructAccess, ArrayAccess
+)
+
+class SymbolTable:
+    """
+    Simulates environment encapsulation pushing explicit hierarchical variables arrays.
+    """
+    def __init__(self, enclosing=None):
+        self.symbols = {}
+        self.enclosing = enclosing
+
+    def define(self, name: str, type_str: str, line: int):
+        if name in self.symbols:
+            raise SemanticError(f"Semantic Error at line {line}: Duplicate declaration of variable '{name}'.")
+        self.symbols[name] = type_str
+
+    def lookup(self, name: str, line: int) -> str:
+        """Trace hierarchies vertically simulating explicit lexical bounding logic contexts."""
+        if name in self.symbols:
+            return self.symbols[name]
+        if self.enclosing is not None:
+            return self.enclosing.lookup(name, line)
+        raise SemanticError(f"Semantic Error at line {line}: Undeclared variable '{name}'.")
+
+
+class SemanticAnalyzer:
+    """
+    Pass evaluates strict explicit architectural definitions guarding executing traces safely.
+    """
+    def __init__(self):
+        self.current_scope = SymbolTable()
+        self.functions = {} # Maps signature mappings: name -> {'rTYPE': 'INT', 'params_len': int}
+        self.structs = {} # name -> {'fields': {'x': {'type':'INT', 'offset': 0}}, 'size': 1}
+
+    def analyze(self, node: ASTNode):
+        method_name = 'visit_' + type(node).__name__
+        visitor = getattr(self, method_name, self.generic_visit)
+        return visitor(node)
+
+    def generic_visit(self, node: ASTNode):
+        raise Exception(f"No visit_{type(node).__name__} registered in SemanticAnalyzer.")
+
+    # --- Evaluated Trees ---
+
+    def visit_Program(self, node: Program):
+        for stmt in node.statements:
+            self.analyze(stmt)
+        return node 
+
+    def visit_Block(self, node: Block):
+        previous_scope = self.current_scope
+        # Shadow internal logical parameters locally cleanly!
+        self.current_scope = SymbolTable(enclosing=previous_scope)
+        for stmt in node.statements:
+            self.analyze(stmt)
+        self.current_scope = previous_scope # Pop natively
+
+    def visit_IfStatement(self, node: IfStatement):
+        self.analyze(node.condition)
+        self.analyze(node.then_branch)
+        if node.else_branch:
+            self.analyze(node.else_branch)
+
+    def visit_WhileStatement(self, node: WhileStatement):
+        self.analyze(node.condition)
+        self.analyze(node.body)
+
+    # --- Functional Routines ---
+
+    def visit_FunctionDeclaration(self, node: FunctionDeclaration):
+        if node.name in self.functions:
+            raise SemanticError(f"Semantic Error at line {node.line}: Function '{node.name}' already defined.")
+        
+        self.functions[node.name] = {'rTYPE': node.return_type, 'params_len': len(node.params)}
+        previous_scope = self.current_scope
+        
+        # Explicit standard functional mapping
+        self.current_scope = SymbolTable(enclosing=previous_scope)
+        for p_type, p_name in node.params:
+            self.current_scope.define(p_name, p_type, node.line)
+            
+        for stmt in node.body.statements:
+            self.analyze(stmt)
+            
+        self.current_scope = previous_scope
+
+    def visit_ReturnStatement(self, node: ReturnStatement):
+        if node.value:
+            self.analyze(node.value)
+
+    def visit_FunctionCall(self, node: FunctionCall):
+        if node.name in ("printf", "malloc", "free"):
+            for a in node.args:
+                self.analyze(a)
+            if node.name == "malloc":
+                return "INT*"
+            return "INT"
+            
+        if node.name not in self.functions:
+            raise SemanticError(f"Semantic Error at line {node.line}: Attempted to invoke undefined function '{node.name}'.")
+            
+        defined_arity = self.functions[node.name]['params_len']
+        if len(node.args) != defined_arity:
+            raise SemanticError(f"Semantic Error at line {node.line}: Function '{node.name}' expects {defined_arity} arguments.")
+            
+        for a in node.args:
+            self.analyze(a)
+            
+        return self.functions[node.name]['rTYPE']
+
+    # --- Definitions and Mathematics ---
+
+    def visit_VarDeclaration(self, node: VarDeclaration):
+        node.alloc_size = 1
+        if getattr(node, 'array_size_expr', None):
+            size_type = self.analyze(node.array_size_expr)
+            if size_type != 'INT': raise SemanticError("Array size must be INT.")
+        elif node.type_str.startswith("STRUCT "):
+            s_name = node.type_str.split(" ")[1]
+            if s_name not in self.structs:
+                raise SemanticError(f"Semantic Error at line {node.line}: Undefined struct '{s_name}'.")
+            node.alloc_size = self.structs[s_name]['size']
+                
+        if node.value:
+            expr_type = self.analyze(node.value)
+        
+        type_rep = f"{node.type_str}[]" if getattr(node, 'array_size_expr', None) else node.type_str
+        self.current_scope.define(node.var_name, type_rep, node.line)
+
+    def visit_StructDeclaration(self, node: StructDeclaration):
+        if node.name in self.structs:
+            raise SemanticError(f"Semantic Error at line {node.line}: Struct '{node.name}' already defined.")
+        
+        offset, fields = 0, {}
+        for f_type, f_name in node.fields:
+            if f_name in fields:
+                raise SemanticError(f"Semantic Error at line {node.line}: Duplicate field '{f_name}'.")
+            fields[f_name] = {'type': f_type, 'offset': offset}
+            offset += 1
+            
+        self.structs[node.name] = {'fields': fields, 'size': offset}
+
+    def visit_Assignment(self, node: Assignment):
+        if not isinstance(node.target, (Identifier, UnaryOp, ArrayAccess, StructAccess)):
+            raise SemanticError(f"Semantic Error at line {node.line}: Invalid assignment target.")
+        if isinstance(node.target, UnaryOp) and node.target.op != '*':
+            raise SemanticError(f"Semantic Error at line {node.line}: Cannot assign to address-of expression.")
+            
+        var_type = self.analyze(node.target)
+        expr_type = self.analyze(node.value)
+        if expr_type and expr_type != var_type:
+             raise SemanticError(f"Semantic Error at line {node.line}: Type mismatch out of bounds. Expected {var_type}, got {expr_type}.")
+
+    def visit_BinaryOp(self, node: BinaryOp):
+        left_type = self.analyze(node.left)
+        right_type = self.analyze(node.right)
+        # Bypassing strict INT requirement to allow pointer addition/subtraction flexibly for MVP
+        return 'INT'
+
+    def visit_UnaryOp(self, node: UnaryOp):
+        right_type = self.analyze(node.right)
+        if not right_type: return None
+        if node.op == '&':
+            return right_type + '*'
+        elif node.op == '*':
+            if not right_type.endswith('*'):
+                pass # Allow structurally casting natively currently unconditionally implicitly
+            return right_type[:-1] if right_type.endswith('*') else 'INT'
+        return right_type
+
+    def visit_ArrayAccess(self, node: ArrayAccess):
+        arr_type = self.analyze(node.array_node)
+        idx_type = self.analyze(node.index_node)
+        if idx_type != 'INT': raise SemanticError(f"Array index must be INT.")
+        if not arr_type: return 'INT'
+        
+        if arr_type.endswith('*'): return arr_type[:-1]
+        elif '[' in arr_type: return arr_type.split('[')[0]
+        return 'INT'
+        
+    def visit_StructAccess(self, node: StructAccess):
+        obj_type = self.analyze(node.object_node)
+        if not obj_type: return 'INT'
+        
+        s_name = obj_type.replace('STRUCT ', '').replace('*', '').split('[')[0].strip()
+        if s_name not in self.structs:
+            raise SemanticError(f"Semantic Error at line {node.line}: Unknown struct '{s_name}'.")
+            
+        if node.field_name not in self.structs[s_name]['fields']:
+            raise SemanticError(f"Semantic Error at line {node.line}: Unknown field '{node.field_name}' in struct '{s_name}'.")
+            
+        field_info = self.structs[s_name]['fields'][node.field_name]
+        node.field_offset = field_info['offset']
+        return field_info['type']
+
+    def visit_Literal(self, node: Literal):
+        if str(node.value).startswith('"'):
+            return 'STRING'
+        return 'INT'
+        
+    def visit_Identifier(self, node: Identifier):
+        type_str = self.current_scope.lookup(node.name, node.line)
+        node.type_info = type_str
+        return type_str

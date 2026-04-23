@@ -1,0 +1,261 @@
+from typing import List
+from ir_generator import Instruction
+from exceptions import VMError
+
+class CallFrame:
+    """Represents an isolated functional scope instantiation frame."""
+    def __init__(self, return_ip: int):
+        self.return_ip = return_ip
+        self.env = {} # Local variables mapping name -> virtual address
+
+class VirtualMachine:
+    """Turing-Complete Execution Framework with Branching and Functional Matrixing."""
+    def __init__(self, instructions: List[Instruction]):
+        self.instructions = instructions
+        self.ip = 0                 
+        self.stack = []             
+        
+        self.global_env = {}            
+        self.call_stack: List[CallFrame] = []
+        
+        self.memory = {}
+        self.next_stack_addr = 1000
+        self.heap_addr = 5000
+        
+        self.trace_logs = []        
+        self.breakpoints = set()
+        self.stdout = []
+
+
+    @property
+    def current_env(self):
+        if self.call_stack: return self.call_stack[-1].env
+        return self.global_env
+
+    @property
+    def current_memory(self):
+        """Active local environment resolved variables accurately."""
+        return {k: self.memory.get(v, 0) for k, v in self.current_env.items()}
+
+    def print_trace(self):
+        print("\n" + "=" * 100)
+        print("                           VIRTUAL MACHINE RUNTIME TRACE")
+        print("=" * 100)
+        print(f"{'IP':<4} | {'OPCODE':<15} | {'OPERAND':<10} | {'STACK STATE':<20} | {'BINDINGS (TOP FRAME)'}")
+        print("-" * 100)
+        for log in self.trace_logs:
+            print(f"{log['ip']:03d}  | {log['opcode']:<15} | {str(log['operand']):<10} | {str(log['stack']):<20} | {log['memory']}")
+        
+        print("-" * 100)
+        print(f"[FINAL SYSTEM STATE]")
+        print(f"Stack Residue: {self.stack}")
+        print(f"Global Space:  {self.current_memory}")
+        print(f"Physical RAM:  {self.memory}\n")
+
+    def get_var_addr(self, name: str, line: int):
+        if self.call_stack and name in self.call_stack[-1].env:
+            return self.call_stack[-1].env[name]
+        if name in self.global_env:
+            return self.global_env[name]
+        raise VMError(f"Runtime Error at line {line}: Variable '{name}' not found natively in memory scopes.")
+
+    def read_var(self, name: str, line: int):
+        addr = self.get_var_addr(name, line)
+        return self.memory.get(addr, 0)
+
+    def write_var(self, name: str, val: int):
+        addr = None
+        if self.call_stack:
+            if name not in self.call_stack[-1].env:
+                self.call_stack[-1].env[name] = self.next_stack_addr
+                self.next_stack_addr += 1
+            addr = self.call_stack[-1].env[name]
+        else:
+            if name not in self.global_env:
+                self.global_env[name] = self.next_stack_addr
+                self.next_stack_addr += 1
+            addr = self.global_env[name]
+        self.memory[addr] = val
+
+    def step(self) -> bool:
+        if self.ip >= len(self.instructions):
+            return False
+            
+        inst = self.instructions[self.ip]
+        opcode = inst.opcode
+        operand = inst.operand
+        line = inst.line
+        
+        active_memory = self.current_memory
+        self.trace_logs.append({
+            "ip": self.ip,
+            "opcode": opcode,
+            "operand": operand if operand is not None else "",
+            "stack": list(self.stack),
+            "memory": active_memory,
+            "physical_memory": dict(self.memory)
+        })
+
+        if opcode == "HALT":
+            return False
+
+        # --- Base Instructions ---
+        elif opcode == "ALLOC_VAR":
+            if not self.stack:
+                 raise VMError(f"Runtime Error at line {line}: missing size for ALLOC_VAR")
+            size = self.stack.pop()
+            addr = self.next_stack_addr
+            self.next_stack_addr += int(size)
+            self.stack.append(addr)
+            
+        elif opcode == "BIND_VAR":
+            addr = self.stack.pop()
+            if self.call_stack:
+                self.call_stack[-1].env[operand] = addr
+            else:
+                self.global_env[operand] = addr
+
+        elif opcode == "LOAD_CONST":
+            try:
+                self.stack.append(int(operand))
+            except ValueError:
+                self.stack.append(operand)
+            
+        elif opcode == "LOAD_VAR":
+            val = self.read_var(operand, line)
+            self.stack.append(val)
+            
+        elif opcode == "STORE":
+            if not self.stack:
+                raise VMError(f"Runtime Error at line {line}: Stack underflow assigning to '{operand}'.")
+            val = self.stack.pop()
+            self.write_var(operand, val)
+            
+        elif opcode == "LOAD_ADDR":
+            addr = self.get_var_addr(operand, line)
+            self.stack.append(addr)
+            
+        elif opcode == "LOAD_PTR":
+            if not self.stack:
+                 raise VMError(f"Runtime Error at line {line}: missing pointer for LOAD_PTR")
+            addr = self.stack.pop()
+            self.stack.append(self.memory.get(addr, 0))
+            
+        elif opcode == "STORE_PTR":
+            if len(self.stack) < 2:
+                 raise VMError(f"Runtime Error at line {line}: stack underflow for STORE_PTR")
+            addr = self.stack.pop()
+            val = self.stack.pop()
+            self.memory[addr] = val
+            
+        elif opcode == "MALLOC":
+            size = self.stack.pop()
+            addr = self.heap_addr
+            self.heap_addr += size
+            self.stack.append(addr)
+            
+        elif opcode == "FREE":
+            addr = self.stack.pop()
+
+        # --- Mathematical Pipeline ---
+        elif opcode in ("ADD", "SUB", "MUL", "DIV", "EQ", "LT", "GT"):
+            if len(self.stack) < 2:
+                raise VMError(f"Runtime Error at line {line}: Math Error underflow Operator '{opcode}'.")
+                
+            right = self.stack.pop()
+            left = self.stack.pop()
+            
+            if opcode == "ADD": self.stack.append(left + right)
+            elif opcode == "SUB": self.stack.append(left - right)
+            elif opcode == "MUL": self.stack.append(left * right)
+            elif opcode == "DIV":
+                if right == 0:
+                    raise VMError(f"Runtime Error at line {line}: Cannot divide by explicit zero bounds.")
+                self.stack.append(left // right)
+            
+            # Logic comparators natively wrap to integers simulating standard C environments natively 
+            elif opcode == "EQ": self.stack.append(1 if left == right else 0)
+            elif opcode == "LT": self.stack.append(1 if left < right else 0)
+            elif opcode == "GT": self.stack.append(1 if left > right else 0)
+
+        # --- Control Flow Sub-routines ---
+        elif opcode == "JMP":
+            self.ip = int(operand)
+            return True
+            
+        elif opcode == "JMP_IF_FALSE":
+            if not self.stack:
+                raise VMError(f"Runtime Error at line {line}: Missing conditional flag on stack evaluation branch.")
+            flag = self.stack.pop()
+            if flag == 0:
+                self.ip = int(operand)
+                return True
+
+        # --- Functional Hardware Routing ---
+        elif opcode == "CALL":
+            self.call_stack.append(CallFrame(return_ip=self.ip + 1))
+            self.ip = int(operand)
+            return True
+            
+        elif opcode == "RET":
+            if not self.call_stack:
+                return False # Returning from main thread globally cleans up executable boundaries
+            
+            frame = self.call_stack.pop()
+            self.ip = frame.return_ip
+            return True
+                
+        elif opcode == "PRINT":
+            count = int(operand)
+            args = []
+            for _ in range(count):
+                args.append(self.stack.pop())
+            args.reverse()
+            
+            fmt_str = str(args[0])
+            if fmt_str.startswith('"') and fmt_str.endswith('"'):
+                fmt_str = fmt_str[1:-1]
+            
+            # Format %d iteratively
+            for val in args[1:]:
+                fmt_str = fmt_str.replace("%d", str(val), 1)
+                
+            # Handle standard newlines
+            fmt_str = fmt_str.replace("\\n", "\n")
+            self.stdout.append(fmt_str)
+            
+        else:
+            raise VMError(f"Hardware Fault at line {line}: Unknown Opcode '{opcode}'.")
+
+        self.ip += 1
+        return True
+
+    def execute(self):
+        while self.step():
+            pass
+        self.print_trace()
+
+    def continue_execution(self) -> str:
+        """
+        Executes natively until a breakpoint is matched or the VM halts securely.
+        Returns: 'BREAKPOINT' or 'HALTED'
+        """
+        # If currently resting explicitly on a breakpoint, safely step over it initially
+        if self.ip in self.breakpoints:
+            if not self.step():
+                return "HALTED"
+                
+        while self.ip < len(self.instructions):
+            if self.ip in self.breakpoints:
+                return "BREAKPOINT"
+            if not self.step():
+                return "HALTED"
+                
+        return "HALTED"
+
+
+def main():
+    pass
+
+if __name__ == "__main__":
+    main()
