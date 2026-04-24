@@ -157,8 +157,26 @@ class VirtualMachine:
         elif opcode == "FREE":
             addr = self.stack.pop()
 
+        elif opcode == "NOT":
+            if not self.stack:
+                 raise VMError(f"Runtime Error at line {line}: missing operand for NOT")
+            val = self.stack.pop()
+            self.stack.append(1 if val == 0 else 0)
+
+        elif opcode in ("UPDATE_PREFIX", "UPDATE_POSTFIX"):
+            if not self.stack:
+                 raise VMError(f"Runtime Error at line {line}: missing address for UPDATE")
+            addr = self.stack.pop()
+            old_val = self.memory.get(addr, 0)
+            new_val = old_val + int(operand)
+            self.memory[addr] = new_val
+            if opcode == "UPDATE_PREFIX":
+                self.stack.append(new_val)
+            else:
+                self.stack.append(old_val)
+
         # --- Mathematical Pipeline ---
-        elif opcode in ("ADD", "SUB", "MUL", "DIV", "EQ", "LT", "GT"):
+        elif opcode in ("ADD", "SUB", "MUL", "DIV", "EQ", "LT", "GT", "NEQ", "LTE", "GTE"):
             if len(self.stack) < 2:
                 raise VMError(f"Runtime Error at line {line}: Math Error underflow Operator '{opcode}'.")
                 
@@ -175,8 +193,11 @@ class VirtualMachine:
             
             # Logic comparators natively wrap to integers simulating standard C environments natively 
             elif opcode == "EQ": self.stack.append(1 if left == right else 0)
+            elif opcode == "NEQ": self.stack.append(1 if left != right else 0)
             elif opcode == "LT": self.stack.append(1 if left < right else 0)
+            elif opcode == "LTE": self.stack.append(1 if left <= right else 0)
             elif opcode == "GT": self.stack.append(1 if left > right else 0)
+            elif opcode == "GTE": self.stack.append(1 if left >= right else 0)
 
         # --- Control Flow Sub-routines ---
         elif opcode == "JMP":

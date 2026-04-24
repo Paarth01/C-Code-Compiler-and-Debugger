@@ -93,6 +93,9 @@ class Lexer:
             'if': TokenType.IF,
             'else': TokenType.ELSE,
             'while': TokenType.WHILE,
+            'for': TokenType.FOR,
+            'break': TokenType.BREAK,
+            'continue': TokenType.CONTINUE,
             'return': TokenType.RETURN
         }
         
@@ -150,16 +153,70 @@ class Lexer:
                 if self.current_char == '>':
                     self.advance()
                     tokens.append(Token(TokenType.ARROW, "->", self.line, start_col))
+                elif self.current_char == '-':
+                    self.advance()
+                    tokens.append(Token(TokenType.MINUS_MINUS, "--", self.line, start_col))
                 else:
                     tokens.append(Token(TokenType.MINUS, "-", self.line, start_col))
                 continue
                 
+            if char == '+':
+                self.advance()
+                if self.current_char == '+':
+                    self.advance()
+                    tokens.append(Token(TokenType.PLUS_PLUS, "++", self.line, start_col))
+                else:
+                    tokens.append(Token(TokenType.PLUS, "+", self.line, start_col))
+                continue
+
+            if char == '<':
+                self.advance()
+                if self.current_char == '=':
+                    self.advance()
+                    tokens.append(Token(TokenType.LESS_EQUAL, "<=", self.line, start_col))
+                else:
+                    tokens.append(Token(TokenType.LESS, "<", self.line, start_col))
+                continue
+
+            if char == '>':
+                self.advance()
+                if self.current_char == '=':
+                    self.advance()
+                    tokens.append(Token(TokenType.GREATER_EQUAL, ">=", self.line, start_col))
+                else:
+                    tokens.append(Token(TokenType.GREATER, ">", self.line, start_col))
+                continue
+
+            if char == '!':
+                self.advance()
+                if self.current_char == '=':
+                    self.advance()
+                    tokens.append(Token(TokenType.NOT_EQUALS, "!=", self.line, start_col))
+                else:
+                    tokens.append(Token(TokenType.NOT, "!", self.line, start_col))
+                continue
+
+            if char == '&':
+                self.advance()
+                if self.current_char == '&':
+                    self.advance()
+                    tokens.append(Token(TokenType.AND, "&&", self.line, start_col))
+                else:
+                    tokens.append(Token(TokenType.AMPERSAND, "&", self.line, start_col))
+                continue
+
+            if char == '|':
+                self.advance()
+                if self.current_char == '|':
+                    self.advance()
+                    tokens.append(Token(TokenType.OR, "||", self.line, start_col))
+                else:
+                    raise LexerError(f"Lexical Error at line {self.line}, col {start_col}: expected '||', found '|'")
+                continue
+                
             # --- Single Character Operands ---
             single_char_map = {
-                '+': TokenType.PLUS,
                 '*': TokenType.STAR,
-                '<': TokenType.LESS,
-                '>': TokenType.GREATER,
                 ';': TokenType.SEMICOLON,
                 '{': TokenType.LBRACE,
                 '}': TokenType.RBRACE,
@@ -168,7 +225,6 @@ class Lexer:
                 '[': TokenType.LBRACKET,
                 ']': TokenType.RBRACKET,
                 ',': TokenType.COMMA,
-                '&': TokenType.AMPERSAND,
                 '.': TokenType.DOT,
             }
             

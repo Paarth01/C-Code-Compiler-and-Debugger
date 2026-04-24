@@ -10,7 +10,7 @@ from exceptions import SemanticError
 from ast_nodes import (
     Program, VarDeclaration, Assignment, BinaryOp, UnaryOp, Literal, Identifier, ASTNode,
     Block, IfStatement, WhileStatement, FunctionDeclaration, ReturnStatement, FunctionCall,
-    StructDeclaration, StructAccess, ArrayAccess
+    StructDeclaration, StructAccess, ArrayAccess, ForStatement, BreakStatement, ContinueStatement, UpdateExpression
 )
 
 class SymbolTable:
@@ -76,6 +76,25 @@ class SemanticAnalyzer:
     def visit_WhileStatement(self, node: WhileStatement):
         self.analyze(node.condition)
         self.analyze(node.body)
+
+    def visit_ForStatement(self, node: ForStatement):
+        if node.init:
+            self.analyze(node.init)
+        if node.condition:
+            self.analyze(node.condition)
+        if node.update:
+            self.analyze(node.update)
+        self.analyze(node.body)
+
+    def visit_BreakStatement(self, node: BreakStatement):
+        pass
+
+    def visit_ContinueStatement(self, node: ContinueStatement):
+        pass
+
+    def visit_UpdateExpression(self, node: UpdateExpression):
+        var_type = self.analyze(node.target)
+        return var_type
 
     # --- Functional Routines ---
 

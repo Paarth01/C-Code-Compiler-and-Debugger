@@ -14,9 +14,9 @@ The **Mini C Engine** solves this by abstractly constructing an end-to-end frame
 
 The compiler natively encompasses a formidable array of advanced C mechanisms inherently mimicking real standard-library framework patterns:
 
-- **Control Flow:** `if / else`, `while`, nested execution boundaries securely.
+- **Control Flow:** `if / else`, `while`, `for` loops, `break` & `continue`, and nested execution boundaries securely.
 - **Dynamic Memory Allocation:** Full native Heap structural resolution featuring `malloc()` & `free()`.
-- **Pointers & Arithmetic:** Complete implementation over the `*` and `&` operators directly linking exact binary execution addresses and multi-offsets securely securely natively.
+- **Pointers & Math:** Complete implementation over the `*` and `&` operators directly linking exact binary execution addresses. Also supports advanced increment/decrement (`++`/`--`) and full relational/logical bounds (`<=`, `>=`, `!=`, `&&`, `||`).
 - **Data Structures:** Custom `struct` mappings (`struct Point { int x; }`), static arrays (`int arr[5]`), pointer-arrow offset lookups (`p->x` / `p.x`), and **Variable Length Arrays (VLAs)** spanning execution bounds seamlessly dynamically.
 - **Standard Library Sub-Routines:** String telemetry explicitly resolving internal execution logs onto terminal streams (`printf("%d\\n", val);`).
 - **Implicit Execution Binding:** Automatic `int main()` evaluation mirroring real C code execution.

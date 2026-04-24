@@ -16,7 +16,7 @@ from exceptions import ParseError
 from ast_nodes import (
     ASTNode, Program, Block, IfStatement, WhileStatement, FunctionDeclaration,
     ReturnStatement, FunctionCall, VarDeclaration, Assignment, BinaryOp, UnaryOp, Literal, Identifier,
-    StructDeclaration, StructAccess, ArrayAccess
+    StructDeclaration, StructAccess, ArrayAccess, ForStatement, BreakStatement, ContinueStatement, UpdateExpression
 )
 
 class Parser:
@@ -107,6 +107,9 @@ class Parser:
         """Orchestrates loop boundaries, logic controls, and inline evaluations."""
         if self.match(TokenType.IF): return self.parse_if()
         if self.match(TokenType.WHILE): return self.parse_while()
+        if self.match(TokenType.FOR): return self.parse_for()
+        if self.match(TokenType.BREAK): return self.parse_break()
+        if self.match(TokenType.CONTINUE): return self.parse_continue()
         if self.match(TokenType.RETURN): return self.parse_return()
         if self.match(TokenType.LBRACE): return self.parse_block()
         
@@ -153,6 +156,37 @@ class Parser:
         self.consume(TokenType.RPAREN, "Expected ')' after condition")
         body = self.parse_statement()
         return WhileStatement(condition, body, line=line_num)
+
+    def parse_for(self) -> ForStatement:
+        line_num = self.previous().line
+        self.consume(TokenType.LPAREN, "Expected '(' after 'for'")
+        
+        init = None
+        if not self.match(TokenType.SEMICOLON):
+            init = self.parse_statement_or_decl()
+            
+        condition = None
+        if not self.match(TokenType.SEMICOLON):
+            condition = self.parse_expression()
+            self.consume(TokenType.SEMICOLON, "Expected ';' after loop condition")
+            
+        update = None
+        if not self.peek().type == TokenType.RPAREN:
+            update = self.parse_expression()
+        self.consume(TokenType.RPAREN, "Expected ')' after for clauses")
+        
+        body = self.parse_statement()
+        return ForStatement(init, condition, update, body, line=line_num)
+
+    def parse_break(self) -> BreakStatement:
+        line_num = self.previous().line
+        self.consume(TokenType.SEMICOLON, "Expected ';' after break")
+        return BreakStatement(line=line_num)
+
+    def parse_continue(self) -> ContinueStatement:
+        line_num = self.previous().line
+        self.consume(TokenType.SEMICOLON, "Expected ';' after continue")
+        return ContinueStatement(line=line_num)
 
     def parse_return(self) -> ReturnStatement:
         line_num = self.previous().line
@@ -205,11 +239,27 @@ class Parser:
     # Standard precedence rules climb upwards resolving mathematically properly.
     
     def parse_expression(self) -> ASTNode:
-        return self.parse_equality()
+        return self.parse_logical_or()
+
+    def parse_logical_or(self) -> ASTNode:
+        left = self.parse_logical_and()
+        while self.match(TokenType.OR):
+            op_t = self.previous()
+            right = self.parse_logical_and()
+            left = BinaryOp(left, op_t.value, right, line=op_t.line)
+        return left
+
+    def parse_logical_and(self) -> ASTNode:
+        left = self.parse_equality()
+        while self.match(TokenType.AND):
+            op_t = self.previous()
+            right = self.parse_equality()
+            left = BinaryOp(left, op_t.value, right, line=op_t.line)
+        return left
         
     def parse_equality(self) -> ASTNode:
         left = self.parse_relational()
-        while self.match(TokenType.EQUALS):
+        while self.match(TokenType.EQUALS, TokenType.NOT_EQUALS):
             op_t = self.previous()
             right = self.parse_relational()
             left = BinaryOp(left, op_t.value, right, line=op_t.line)
@@ -217,7 +267,7 @@ class Parser:
         
     def parse_relational(self) -> ASTNode:
         left = self.parse_additive()
-        while self.match(TokenType.LESS, TokenType.GREATER):
+        while self.match(TokenType.LESS, TokenType.GREATER, TokenType.LESS_EQUAL, TokenType.GREATER_EQUAL):
             op_t = self.previous()
             right = self.parse_additive()
             left = BinaryOp(left, op_t.value, right, line=op_t.line)
@@ -246,6 +296,15 @@ class Parser:
         if self.match(TokenType.AMPERSAND):
             op_t = self.previous()
             return UnaryOp('&', self.parse_unary(), line=op_t.line)
+        if self.match(TokenType.NOT):
+            op_t = self.previous()
+            return UnaryOp('!', self.parse_unary(), line=op_t.line)
+        if self.match(TokenType.PLUS_PLUS):
+            op_t = self.previous()
+            return UpdateExpression(self.parse_unary(), '++', is_prefix=True, line=op_t.line)
+        if self.match(TokenType.MINUS_MINUS):
+            op_t = self.previous()
+            return UpdateExpression(self.parse_unary(), '--', is_prefix=True, line=op_t.line)
         return self.parse_postfix()
 
     def parse_postfix(self) -> ASTNode:
@@ -261,6 +320,10 @@ class Parser:
             elif self.match(TokenType.ARROW):
                 field = self.consume(TokenType.IDENTIFIER, "Expected field name after '->'").value
                 expr = StructAccess(expr, field, True, line=expr.line)
+            elif self.match(TokenType.PLUS_PLUS):
+                expr = UpdateExpression(expr, '++', is_prefix=False, line=self.previous().line)
+            elif self.match(TokenType.MINUS_MINUS):
+                expr = UpdateExpression(expr, '--', is_prefix=False, line=self.previous().line)
             else:
                 break
         return expr

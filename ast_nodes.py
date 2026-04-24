@@ -78,6 +78,30 @@ class WhileStatement(ASTNode):
     def get_tree_lines(self):
         return format_tree("WhileStatement", [("Condition", self.condition), ("Body", self.body)])
 
+class ForStatement(ASTNode):
+    def __init__(self, init: Optional[ASTNode], condition: Optional[ASTNode], update: Optional[ASTNode], body: ASTNode, line: int):
+        super().__init__(line)
+        self.init = init
+        self.condition = condition
+        self.update = update
+        self.body = body
+
+    def get_tree_lines(self):
+        fields = []
+        if self.init: fields.append(("Init", self.init))
+        if self.condition: fields.append(("Condition", self.condition))
+        if self.update: fields.append(("Update", self.update))
+        fields.append(("Body", self.body))
+        return format_tree("ForStatement", fields)
+
+class BreakStatement(ASTNode):
+    def get_tree_lines(self):
+        return ["BreakStatement"]
+
+class ContinueStatement(ASTNode):
+    def get_tree_lines(self):
+        return ["ContinueStatement"]
+
 # === Structural Memory Definitions ===
 
 class VarDeclaration(ASTNode):
@@ -180,6 +204,17 @@ class BinaryOp(ASTNode):
 
     def get_tree_lines(self):
         return format_tree(f"BinaryOp({self.op})", [("Left", self.left), ("Right", self.right)])
+
+class UpdateExpression(ASTNode):
+    def __init__(self, target: ASTNode, op: str, is_prefix: bool, line: int):
+        super().__init__(line)
+        self.target = target
+        self.op = op
+        self.is_prefix = is_prefix
+
+    def get_tree_lines(self):
+        t = "Prefix" if self.is_prefix else "Postfix"
+        return format_tree(f"UpdateExp({self.op}, {t})", [("Target", self.target)])
 
 class UnaryOp(ASTNode):
     def __init__(self, op: str, right: ASTNode, line: int):

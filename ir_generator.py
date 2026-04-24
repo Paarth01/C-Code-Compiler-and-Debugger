@@ -1,7 +1,7 @@
 from ast_nodes import (
     Program, VarDeclaration, Assignment, BinaryOp, UnaryOp, Literal, Identifier, ASTNode,
     Block, IfStatement, WhileStatement, FunctionDeclaration, ReturnStatement, FunctionCall,
-    StructDeclaration, StructAccess, ArrayAccess
+    StructDeclaration, StructAccess, ArrayAccess, ForStatement, BreakStatement, ContinueStatement, UpdateExpression
 )
 
 class Instruction:
@@ -19,6 +19,8 @@ class IRGenerator:
     def __init__(self):
         self.instructions = []
         self.functions_ptr = {} # name -> instruction index
+        self.loop_break_stack = []
+        self.loop_continue_stack = []
 
     def emit(self, opcode: str, operand=None, line: int = 1) -> int:
         self.instructions.append(Instruction(opcode, operand, line))
@@ -80,13 +82,70 @@ class IRGenerator:
 
     def visit_WhileStatement(self, node: WhileStatement):
         start_idx = len(self.instructions)
+        self.loop_continue_stack.append(start_idx)
         self._visit(node.condition)
         
         jmp_false_idx = self.emit("JMP_IF_FALSE", 0, node.line)
+        self.loop_break_stack.append([])
+        
         self._visit(node.body)
         
         self.emit("JMP", start_idx, node.line)
-        self.instructions[jmp_false_idx].operand = len(self.instructions)
+        
+        end_idx = len(self.instructions)
+        self.instructions[jmp_false_idx].operand = end_idx
+        for b_idx in self.loop_break_stack.pop():
+            self.instructions[b_idx].operand = end_idx
+            
+        self.loop_continue_stack.pop()
+
+    def visit_ForStatement(self, node: ForStatement):
+        if node.init:
+            self._visit(node.init)
+            
+        start_idx = len(self.instructions)
+        
+        jmp_false_idx = None
+        if node.condition:
+            self._visit(node.condition)
+            jmp_false_idx = self.emit("JMP_IF_FALSE", 0, node.line)
+            
+        self.loop_break_stack.append([])
+        self.loop_continue_stack.append([]) 
+        
+        self._visit(node.body)
+        
+        update_idx = len(self.instructions)
+        for c_idx in self.loop_continue_stack.pop():
+            self.instructions[c_idx].operand = update_idx
+            
+        if node.update:
+            self._visit(node.update)
+            
+        self.emit("JMP", start_idx, node.line)
+        
+        end_idx = len(self.instructions)
+        if jmp_false_idx is not None:
+            self.instructions[jmp_false_idx].operand = end_idx
+            
+        for b_idx in self.loop_break_stack.pop():
+            self.instructions[b_idx].operand = end_idx
+
+    def visit_BreakStatement(self, node: BreakStatement):
+        if not self.loop_break_stack:
+            raise Exception(f"Compiler Error at line {node.line}: 'break' statement not in loop")
+        idx = self.emit("JMP", 0, node.line)
+        self.loop_break_stack[-1].append(idx)
+
+    def visit_ContinueStatement(self, node: ContinueStatement):
+        if not self.loop_continue_stack:
+            raise Exception(f"Compiler Error at line {node.line}: 'continue' statement not in loop")
+        target = self.loop_continue_stack[-1]
+        if isinstance(target, list):
+            idx = self.emit("JMP", 0, node.line)
+            target.append(idx)
+        else:
+            self.emit("JMP", target, node.line)
 
     def visit_FunctionDeclaration(self, node: FunctionDeclaration):
         # Functions shouldn't be executed sequentially. Skip over!
@@ -175,12 +234,52 @@ class IRGenerator:
             raise Exception("IR Error: Unsupported assignment target.")
 
     def visit_BinaryOp(self, node: BinaryOp):
+        if node.op == '&&':
+            self._visit(node.left)
+            jmp_f1 = self.emit("JMP_IF_FALSE", 0, node.line)
+            self._visit(node.right)
+            jmp_f2 = self.emit("JMP_IF_FALSE", 0, node.line)
+            self.emit("LOAD_CONST", 1, node.line)
+            jmp_end = self.emit("JMP", 0, node.line)
+            
+            idx_f = len(self.instructions)
+            self.instructions[jmp_f1].operand = idx_f
+            self.instructions[jmp_f2].operand = idx_f
+            self.emit("LOAD_CONST", 0, node.line)
+            
+            self.instructions[jmp_end].operand = len(self.instructions)
+            return
+
+        if node.op == '||':
+            self._visit(node.left)
+            jmp_f1 = self.emit("JMP_IF_FALSE", 0, node.line)
+            self.emit("LOAD_CONST", 1, node.line)
+            jmp_end = self.emit("JMP", 0, node.line)
+            
+            idx_f = len(self.instructions)
+            self.instructions[jmp_f1].operand = idx_f
+            
+            self._visit(node.right)
+            jmp_f2 = self.emit("JMP_IF_FALSE", 0, node.line)
+            self.emit("LOAD_CONST", 1, node.line)
+            jmp_end2 = self.emit("JMP", 0, node.line)
+            
+            idx_end2 = len(self.instructions)
+            self.instructions[jmp_f2].operand = idx_end2
+            self.emit("LOAD_CONST", 0, node.line)
+            
+            idx_final = len(self.instructions)
+            self.instructions[jmp_end].operand = idx_final
+            self.instructions[jmp_end2].operand = idx_final
+            return
+
         self._visit(node.left)
         self._visit(node.right)
         
         op_map = {
             '+': 'ADD', '-': 'SUB', '*': 'MUL', '/': 'DIV',
-            '==': 'EQ', '<': 'LT', '>': 'GT'
+            '==': 'EQ', '<': 'LT', '>': 'GT',
+            '!=': 'NEQ', '<=': 'LTE', '>=': 'GTE'
         }
         
         opcode = op_map.get(node.op)
@@ -189,7 +288,10 @@ class IRGenerator:
         self.emit(opcode, line=node.line)
 
     def visit_UnaryOp(self, node: UnaryOp):
-        if node.op == '&':
+        if node.op == '!':
+            self._visit(node.right)
+            self.emit("NOT", line=node.line)
+        elif node.op == '&':
             if isinstance(node.right, Identifier):
                 self.emit("LOAD_ADDR", node.right.name, node.line)
             elif isinstance(node.right, ArrayAccess):
@@ -207,6 +309,28 @@ class IRGenerator:
         elif node.op == '*':
             self._visit(node.right)
             self.emit("LOAD_PTR", line=node.line)
+
+    def visit_UpdateExpression(self, node: UpdateExpression):
+        if isinstance(node.target, Identifier):
+            self.emit("LOAD_ADDR", node.target.name, node.line)
+        elif isinstance(node.target, UnaryOp) and node.target.op == '*':
+            self._visit(node.target.right)
+        elif isinstance(node.target, ArrayAccess):
+            self._visit(node.target.array_node)
+            self._visit(node.target.index_node)
+            self.emit("ADD", line=node.line)
+        elif isinstance(node.target, StructAccess):
+            self._visit(node.target.object_node)
+            if node.target.is_pointer:
+                self.emit("LOAD_PTR", line=node.line)
+            self.emit("LOAD_CONST", node.target.field_offset, node.line)
+            self.emit("ADD", line=node.line)
+        else:
+            raise Exception("IR Error: Unsupported update expression target.")
+            
+        opcode = "UPDATE_PREFIX" if node.is_prefix else "UPDATE_POSTFIX"
+        operand = 1 if '++' in node.op else -1
+        self.emit(opcode, operand, node.line)
 
     def visit_Literal(self, node: Literal):
         self.emit("LOAD_CONST", node.value, node.line)
