@@ -38,8 +38,8 @@ Every row below was checked by compiling and running a small probe program (Pyth
 |---|---|---|
 | Types | `int`, `int*`, `int**`, …; `struct` with `int` / `int*` fields; arrays `int a[5]`; variable-length arrays `int a[n]` | `char`, `void`, `float` and other types; declaring a `struct S*` variable |
 | Functions | `int` / `int*` parameters and returns, recursion | Prototypes, or calling a function defined further down the file |
-| Statements | `if` / `else if` / `else`, `while`, `for` (including `for (int i = 0; …)`), `break`, `continue`, `return` | `do`–`while`, `switch` |
-| Operators | `+ - * /` (integer division); `== != < <= > >=`; `&& \|\| !` (short-circuit); prefix/postfix `++ --`; `&`, `*`, `[]`, `.` | `%`, unary minus (write `0 - 5`), `+=` and other compound assignments, bitwise operators, `?:`. `->` is parsed but unusable without struct pointers |
+| Statements | `if` / `else if` / `else`, `while`, `for` (including `for (int i = 0; …)`), `break`, `continue`, `return` | `do`–`while`, `switch`; an assignment as the `for` update (`i = i + 1`; write `i++`) |
+| Operators | `+ - * /` (integer division that floors, so `(0 - 5) / 2` is `-3` where C gives `-2`); `== != < <= > >=`; `&& \|\| !` (short-circuit); prefix/postfix `++ --`; `&`, `*`, `[]`, `.` | `%`, unary minus (write `0 - 5`), `+=` and other compound assignments, bitwise operators, `?:`. `->` is parsed but unusable without struct pointers |
 | Built-ins | `printf` (only `%d` is substituted), `malloc(n)`, `free(p)` | The rest of libc |
 | Source | `//` comments | `/* */` comments, `#include` and the rest of the preprocessor |
 
@@ -129,18 +129,19 @@ Every phase after the parser is a visitor over the AST classes in [`ast_nodes.py
 ## Getting started
 
 ### Prerequisites
-Python 3. The compiler and VM need only the standard library. Node.js with npm is needed for the web IDE.
+Python 3. The compiler and VM need only the standard library. Node.js `^20.19.0` or `>=22.12.0` (required by Vite 8) with npm is needed for the web IDE.
 
 ### Backend and CLI
 ```bash
 git clone https://github.com/Paarth01/C-Code-Compiler-and-Debugger.git
 cd C-Code-Compiler-and-Debugger
 pip install -r requirements.txt        # FastAPI, Uvicorn, Pydantic (web layer only)
-python cli.py fact.c                   # CLI debugger: save the example below as fact.c first
-uvicorn api:app --reload               # API on http://127.0.0.1:8000, docs at /docs
+python cli.py fact.c                   # optional, interactive CLI debugger (save the example above as fact.c); `quit` exits
+uvicorn api:app --reload               # API on http://127.0.0.1:8000, docs at /docs; keep it running
 ```
 
 ### Web IDE
+In a second terminal, while the API runs:
 ```bash
 cd frontend
 npm install
@@ -148,9 +149,9 @@ npm run dev                            # expects the API at http://127.0.0.1:800
 ```
 
 In the IDE:
-- **Compile**, **Run** and **Debug** run the program.
+- **Compile** only reports the IR instruction count (or the error). **Run** executes the program and fills the panels. **Debug** starts a step-debugging session.
 - Click a line number to toggle a breakpoint. The IDE maps it to the first IR instruction for that line and syncs it over the WebSocket.
-- **Step**, **Continue** and **Stop** drive the VM.
+- **Step**, **Continue** and **Stop** drive the VM. When **Continue** reaches the end, the IDE ends the session without showing the output printed during that run, so use **Run** to see a program's full output.
 - The panels show stdout, the current frame's variables, the operand stack and a log.
 
 ## Usage
