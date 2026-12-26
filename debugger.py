@@ -16,6 +16,14 @@ class DebuggerCLI(cmd.Cmd):
         super().__init__()
         self.vm = vm
         self.breakpoints = set()
+        self.printed = 0  # how many vm.stdout entries have been shown
+
+    def _flush_stdout(self):
+        """Show program output produced since the last command."""
+        new = self.vm.stdout[self.printed:]
+        if new:
+            print("".join(new), end="" if "".join(new).endswith("\n") else "\n")
+        self.printed = len(self.vm.stdout)
 
     def _print_focus(self):
         """Displays the immediate execution context, stack, and active pointer."""
@@ -62,25 +70,35 @@ class DebuggerCLI(cmd.Cmd):
         # Advance exactly 1 step if sitting cleanly ON a breakpoint to avoid sticking
         if self.vm.ip in self.breakpoints:
             try:
-                self.vm.step()
+                running = self.vm.step()
             except VMError as e:
+                self._flush_stdout()
                 print(f"VM Runtime Dump: {e}")
+                return
+            if not running:
+                self._flush_stdout()
+                print("\n*** Execution Reached EOF (Completed cleanly) ***")
+                self._print_focus()
                 return
 
         # Free execution loop
         while self.vm.ip < len(self.vm.instructions):
             if self.vm.ip in self.breakpoints:
+                self._flush_stdout()
                 print(f"\n*** Breakpoint Hit natively at instruction [{self.vm.ip}] ***")
                 self._print_focus()
                 return
             
             try:
-                self.vm.step()
+                if not self.vm.step():
+                    break
             except VMError as e:
+                self._flush_stdout()
                 print(f"\nVM Runtime Dump: {e}")
                 self._print_focus()
                 return
                 
+        self._flush_stdout()
         print("\n*** Execution Reached EOF (Completed cleanly) ***")
         self._print_focus()
 
@@ -92,8 +110,10 @@ class DebuggerCLI(cmd.Cmd):
             
         try:
             self.vm.step()
+            self._flush_stdout()
             self._print_focus()
         except VMError as e:
+            self._flush_stdout()
             print(f"VM Runtime Dump: {e}")
 
     def do_print(self, arg):

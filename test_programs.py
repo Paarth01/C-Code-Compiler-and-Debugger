@@ -2,8 +2,12 @@
 End-to-end tests: compile whole C programs (functions, loops, pointers, structs) and check
 what they print. Each regression test names the bug it guards.
 """
+import contextlib
+import io
+import threading
 import unittest
 
+from debugger import DebuggerCLI
 from ir_generator import IRGenerator
 from lexer import Lexer
 from mini_parser import Parser
@@ -94,6 +98,55 @@ class TestScopes(unittest.TestCase):
     def test_address_of_a_parameter(self):
         src = "int f(int a) { int *p = &a; *p = 9; return a; } int main() { printf(\"%d\", f(1)); return 0; }"
         self.assertEqual(output(src), "9")
+
+
+def debug(source: str, *commands: str, timeout: float = 5.0) -> tuple:
+    """Run debugger commands; fail (instead of hanging the suite) if they don't return."""
+    dbg = DebuggerCLI(VirtualMachine(build(source)))
+    buf = io.StringIO()
+
+    def go():
+        with contextlib.redirect_stdout(buf):
+            for c in commands:
+                dbg.onecmd(c)
+
+    t = threading.Thread(target=go, daemon=True)
+    t.start()
+    t.join(timeout)
+    if t.is_alive():
+        raise AssertionError(f"debugger commands {commands} did not return")
+    return dbg, buf.getvalue()
+
+
+class TestHaltAndDebugger(unittest.TestCase):
+    """HALT left ip on itself, so the debugger's `while ip < len` loop spun forever."""
+
+    SRC = 'int main() { printf("hi %d\\n", 7); return 0; }'
+
+    def test_halt_moves_ip_past_the_end(self):
+        vm = run(self.SRC)
+        self.assertEqual(vm.ip, len(vm.instructions))
+
+    def test_debugger_run_finishes_and_shows_program_output(self):
+        dbg, out = debug(self.SRC, "run")  # used to hang
+        self.assertIn("hi 7", out)
+        self.assertIn("Completed cleanly", out)
+        self.assertEqual(dbg.vm.ip, len(dbg.vm.instructions))
+
+    def test_debugger_continue_from_a_breakpoint(self):
+        at = next(i for i, ins in enumerate(build(self.SRC)) if ins.opcode == "PRINT")
+        _, out = debug(self.SRC, f"break {at}", "run", "continue", "continue")
+        hit, rest = out.split("Breakpoint Hit", 1)
+        self.assertNotIn("hi 7", hit)  # nothing printed before the breakpoint
+        self.assertEqual(rest.count("hi 7"), 1)
+        self.assertIn("Completed cleanly", rest)
+        self.assertIn("already finished", rest)
+
+    def test_stepping_to_the_end(self):
+        n = len(build(self.SRC))
+        _, out = debug(self.SRC, *["step"] * (n + 1))
+        self.assertIn("hi 7", out)
+        self.assertIn("already finished", out)
 
 
 if __name__ == "__main__":

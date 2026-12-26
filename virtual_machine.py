@@ -103,6 +103,7 @@ class VirtualMachine:
         })
 
         if opcode == "HALT":
+            self.ip = len(self.instructions)  # past the end, so every "ip >= len" check sees a finished program
             return False
 
         # --- Base Instructions ---
@@ -232,7 +233,8 @@ class VirtualMachine:
             
         elif opcode == "RET":
             if not self.call_stack:
-                return False # Returning from main thread globally cleans up executable boundaries
+                self.ip = len(self.instructions)  # a top-level return ends the program, like HALT
+                return False
             
             frame = self.call_stack.pop()
             self.ip = frame.return_ip
