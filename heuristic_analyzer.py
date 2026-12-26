@@ -33,6 +33,10 @@ def walk(node, into_loops=True):
                     yield from walk(child, into_loops)
 
 
+def names(node):
+    return {n.name for n in walk(node) if isinstance(n, Identifier)}
+
+
 def target_name(target):
     """`x`, `x[i]`, `x.f`, `x->f` and `*x` all name x."""
     while isinstance(target, (ArrayAccess, StructAccess, UnaryOp)):
@@ -53,6 +57,7 @@ class HeuristicAnalyzer:
         self.fixed_code = source_code
         self.issue_found = False
         self.known_zero = {}       # variable -> line of the `x = 0` that is still in effect
+        self.guarded = set()       # variables a surrounding test (`if (x)`, `x && ...`) may rule 0 out for
         self.address_taken = set() # variables that may change through a pointer
         self.globals = set()       # globals a call may change
         self.const_zero = {}       # global -> line of its `= 0`, for globals nothing ever changes
@@ -117,17 +122,19 @@ class HeuristicAnalyzer:
     def visit_FunctionDeclaration(self, node: FunctionDeclaration):
         # Defining a function runs nothing: check its body on its own state, then restore ours.
         # Inside, only the never-changed zero globals are known (unless a parameter shadows them).
-        saved = self.known_zero
+        saved = self.known_zero, self.guarded
         params = {name for _, name in node.params}
         self.known_zero = {g: line for g, line in self.const_zero.items() if g not in params}
+        self.guarded = set()
         self.visit(node.body)
-        self.known_zero = saved
+        self.known_zero, self.guarded = saved
 
     def _set(self, name, value, line):
         if name is None:
             return
         if isinstance(value, Literal) and value.value == '0' and name not in self.address_taken:
             self.known_zero[name] = line
+            self.guarded = self.guarded - {name}  # a 0 assigned after the test is not ruled out by it
         else:
             self.known_zero.pop(name, None)
 
@@ -155,35 +162,45 @@ class HeuristicAnalyzer:
         """After a branch or loop, keep only zeros that every path left untouched."""
         self.known_zero = {k: v for k, v in states[0].items() if all(s.get(k) == v for s in states[1:])}
 
+    def _visit_guarded(self, test, *parts):
+        """Visit parts that run only after `test` was evaluated: its variables may not be 0 there."""
+        saved = self.guarded
+        self.guarded = saved | names(test)
+        for p in parts:
+            self.visit(p)
+        self.guarded = saved
+
     def visit_IfStatement(self, node: IfStatement):
         self.visit(node.condition)
         before = dict(self.known_zero)
-        self.visit(node.then_branch)
+        self._visit_guarded(node.condition, node.then_branch)
         after_then, self.known_zero = self.known_zero, dict(before)
-        self.visit(node.else_branch)
+        self._visit_guarded(node.condition, node.else_branch)
         self._keep_unchanged(before, after_then, self.known_zero)
+        if any(isinstance(n, (ReturnStatement, BreakStatement, ContinueStatement)) for n in walk(node)):
+            for name in names(node.condition):  # code after `if (d == 0) return;` runs only when d != 0
+                self.known_zero.pop(name, None)
 
     def visit_WhileStatement(self, node: WhileStatement):
         self.visit(node.condition)
         if not self._infinite_loop(node, [node.body]):
-            self._visit_loop(node.body)
+            self._visit_loop(node.condition, node.body)
 
     def visit_ForStatement(self, node: ForStatement):
         self.visit(node.init)
         self.visit(node.condition)
         if node.condition is None or not self._infinite_loop(node, [node.body, node.update]):
-            self._visit_loop(node.body, node.update)
+            self._visit_loop(node.condition, node.body, node.update)
 
-    def _visit_loop(self, *parts):
+    def _visit_loop(self, condition, *parts):
         before = dict(self.known_zero)
-        for p in parts:
-            self.visit(p)
+        self._visit_guarded(condition, *parts)
         self._keep_unchanged(before, self.known_zero)  # the loop may run zero times
 
     # --- rule 1: loop condition never changes ---------------------------------------
 
     def _infinite_loop(self, loop, parts) -> bool:
-        cond_vars = {n.name for n in walk(loop.condition) if isinstance(n, Identifier)}
+        cond_vars = names(loop.condition)
         nodes = [n for p in parts for n in walk(p)] + list(walk(loop.condition))
         changed = {target_name(n.target) for n in nodes if isinstance(n, (Assignment, UpdateExpression))}
         own = [n for p in parts for n in walk(p, into_loops=False)]
@@ -193,8 +210,8 @@ class HeuristicAnalyzer:
         if not cond_vars or cond_vars & (changed | self.address_taken) or can_exit or calls:
             return False
 
-        names = ", ".join(f"'{v}'" for v in sorted(cond_vars))
-        msg = (f"Possible infinite loop on line {loop.line}: the condition uses {names}, "
+        listed = ", ".join(f"'{v}'" for v in sorted(cond_vars))
+        msg = (f"Possible infinite loop on line {loop.line}: the condition uses {listed}, "
                f"but nothing in the loop changes {'it' if len(cond_vars) == 1 else 'them'}.")
         line_no, edit = self._loop_fix(loop)
         if edit:
@@ -233,7 +250,10 @@ class HeuristicAnalyzer:
 
     def visit_BinaryOp(self, node: BinaryOp):
         self.visit(node.left)
-        self.visit(node.right)
+        if node.op in ('&&', '||'):  # the right side runs only once the left side has been tested
+            self._visit_guarded(node.left, node.right)
+        else:
+            self.visit(node.right)
         if node.op != '/' or self.issue_found:
             return
         right, toks, kind = node.right, self.tokens, self._kind
@@ -241,7 +261,7 @@ class HeuristicAnalyzer:
             # the `0` right after a `/` on this line, never text inside a string
             zero = self._zero_token(lambda i: kind(i - 1) == TokenType.SLASH and toks[i - 1].line == node.line)
             self._report(f"Division by zero on line {node.line}: the divisor is the constant 0.", zero)
-        elif isinstance(right, Identifier) and right.name in self.known_zero:
+        elif isinstance(right, Identifier) and right.name in self.known_zero and right.name not in self.guarded:
             set_on = self.known_zero[right.name]
 
             def fits(i):  # `name = 0;` / `int name = 0;` on line set_on, not a field like `a.name = 0;`

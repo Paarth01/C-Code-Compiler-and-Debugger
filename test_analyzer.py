@@ -69,6 +69,25 @@ class TestDivisionRule(unittest.TestCase):
                     "int z = 0; int main() { int z = 2; return 10 / z; }"):
             self.assertEqual(check(src)[0], NO_ISSUES)
 
+    def test_divisions_behind_a_test_of_the_divisor_are_not_flagged(self):
+        progs = {  # none of these can divide by zero; the suggested `int d = 1;` changed their output
+            "if (d != 0) { x = 100 / d; }": "0",
+            "if (d != 0 && 100 / d > 5) { x = 1; }": "0",
+            "if (d == 0 || 100 / d > 5) { x = 7; }": "7",
+            "if (d == 0) { printf(\"zero \"); } else { x = 100 / d; }": "zero 0",
+            "if (d == 0) { printf(\"zero\"); return 0; } x = 100 / d;": "zero",
+            "int k = 1; while (k <= 4) { if (d > 0) { x = x + 12 / d; } d = k; k++; }": "22",
+        }
+        for body, want in progs.items():
+            src = f"int main() {{\n    int d = 0;\n    int x = 0;\n    {body}\n    printf(\"%d\", x);\n    return 0;\n}}"
+            self.assertEqual(check(src)[0], NO_ISSUES, body)
+            self.assertEqual(output(src), want)
+
+    def test_a_test_covers_only_the_code_it_guards(self):
+        for body in ("if (d != 0) { x = 100 / d; } x = 100 / d;", "if (d != 0) { d = 0; x = 100 / d; }"):
+            msg = check(f"int main() {{\n    int d = 0;\n    int x = 0;\n    {body}\n    return x;\n}}")[0]
+            self.assertIn("'d' still holds the 0 assigned on line", msg)
+
     def test_incremented_variable_is_no_longer_zero(self):
         self.assertEqual(check("int main() { int d = 0; d++; return 10 / d; }")[0], NO_ISSUES)
 
