@@ -1,4 +1,4 @@
-from typing import List
+from typing import List, Optional
 from ir_generator import Instruction
 from exceptions import VMError
 
@@ -26,9 +26,9 @@ class CallFrame:
 
 class VirtualMachine:
     """Turing-Complete Execution Framework with Branching and Functional Matrixing."""
-    def __init__(self, instructions: List[Instruction], max_steps: int = 1_000_000, trace_limit: int = 10_000):
+    def __init__(self, instructions: List[Instruction], max_steps: Optional[int] = 1_000_000, trace_limit: int = 10_000):
         self.instructions = instructions
-        self.max_steps = max_steps      # bounds every run, so an infinite loop ends in a VMError
+        self.max_steps = max_steps      # bounds the run, so an infinite loop ends in a VMError; None = no limit
         self.trace_limit = trace_limit  # trace entries kept (stack + top-frame variables); 0 = no trace
         self.steps = 0
         self.ip = 0                 
@@ -44,6 +44,7 @@ class VirtualMachine:
         self.trace_logs = []        
         self.breakpoints = set()
         self.hit_breakpoint = False  # continue_execution has stopped at a breakpoint
+        self.pause_requested = False  # set (e.g. by a Ctrl-C handler) to stop continue_execution between instructions
         self.stdout = []
         self.error = None  # the first runtime error; the program is dead after it
 
@@ -124,8 +125,9 @@ class VirtualMachine:
         line = inst.line
 
         self.steps += 1
-        if self.steps > self.max_steps:
-            raise VMError(f"Runtime Error at line {line}: stopped after {self.max_steps} steps (infinite loop?).")
+        if self.max_steps is not None and self.steps > self.max_steps:
+            raise VMError(f"Runtime Error at line {line}: stopped after {self.max_steps} steps "
+                          "(possible infinite loop; max_steps limits each run).")
 
         if len(self.trace_logs) < self.trace_limit:
             self.trace_logs.append({
@@ -311,8 +313,9 @@ class VirtualMachine:
     def continue_execution(self) -> str:
         """
         Executes natively until a breakpoint is matched or the VM halts securely.
-        Returns: 'BREAKPOINT' or 'HALTED'
+        Returns: 'BREAKPOINT', 'HALTED', or 'PAUSED' (pause_requested was set)
         """
+        self.pause_requested = False
         # Resuming steps over the breakpoint we are stopped on. Before anything has run, a
         # breakpoint on the first instruction has not been reached yet, so it is hit (once).
         if self.ip in self.breakpoints and (self.steps or self.hit_breakpoint):
@@ -323,6 +326,8 @@ class VirtualMachine:
             if self.ip in self.breakpoints:
                 self.hit_breakpoint = True
                 return "BREAKPOINT"
+            if self.pause_requested:
+                return "PAUSED"
             if not self.step():
                 return "HALTED"
                 

@@ -1,4 +1,5 @@
 import cmd
+import signal
 from lexer import Lexer
 from mini_parser import Parser
 from semantic import SemanticAnalyzer
@@ -24,6 +25,18 @@ class DebuggerCLI(cmd.Cmd):
         if new:
             print("".join(new), end="" if "".join(new).endswith("\n") else "\n")
         self.printed = len(self.vm.stdout)
+
+    def _continue(self) -> str:
+        """vm.continue_execution, with Ctrl-C pausing the program between two instructions instead of
+        ending the debugger (a KeyboardInterrupt could land mid-instruction and corrupt the VM)."""
+        try:
+            previous = signal.signal(signal.SIGINT, lambda *_: setattr(self.vm, "pause_requested", True))
+        except ValueError:  # not the main thread, which is the only one Ctrl-C reaches
+            return self.vm.continue_execution()
+        try:
+            return self.vm.continue_execution()
+        finally:
+            signal.signal(signal.SIGINT, previous)
 
     def _print_focus(self):
         """Displays the immediate execution context, stack, and active pointer."""
@@ -68,7 +81,7 @@ class DebuggerCLI(cmd.Cmd):
             return
 
         try:
-            status = self.vm.continue_execution()
+            status = self._continue()
         except VMError as e:
             self._flush_stdout()
             print(f"\nVM Runtime Dump: {e}")
@@ -78,6 +91,8 @@ class DebuggerCLI(cmd.Cmd):
         self._flush_stdout()
         if status == "BREAKPOINT":
             print(f"\n*** Breakpoint Hit natively at instruction [{self.vm.ip}] ***")
+        elif status == "PAUSED":
+            print(f"\n*** Interrupted (Ctrl-C) at instruction [{self.vm.ip}]; 'continue' resumes ***")
         else:
             print("\n*** Execution Reached EOF (Completed cleanly) ***")
         self._print_focus()
@@ -138,7 +153,7 @@ def main():
     generator = IRGenerator()
     instructions = generator.generate(ast)
     
-    vm = VirtualMachine(instructions)
+    vm = VirtualMachine(instructions, max_steps=None)  # no step limit locally: Ctrl-C pauses a long run
     debugger = DebuggerCLI(vm)
     
     # Automatically show list before starting shell

@@ -62,7 +62,7 @@ class MiniC_CLI(cmd.Cmd):
             instructions = generator.generate(op_ast)
             
             # Step 5: Hardware Mapping
-            vm = VirtualMachine(instructions)
+            vm = VirtualMachine(instructions, max_steps=None)  # no step limit locally: Ctrl-C pauses a long run
             self.debugger = DebuggerCLI(vm)
             
             print(f"Success! Passed 4 Compilation Stages.")

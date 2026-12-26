@@ -1,6 +1,15 @@
 """VM and debugger tests: memory layout, faults, breakpoints, step limits. Each test names the bug it guards."""
+import _thread
+import contextlib
+import io
+import os
+import signal
+import tempfile
+import threading
 import unittest
 
+from cli import MiniC_CLI
+from debugger import DebuggerCLI
 from exceptions import VMError
 from test_programs import build, debug
 from virtual_machine import VirtualMachine
@@ -98,6 +107,51 @@ class TestBreakpoints(unittest.TestCase):
         self.assertIn("Breakpoint Hit natively at instruction [3]", rest)
         self.assertIn("11", rest.split("instruction [3]", 1)[1])
         self.assertIn("Completed cleanly", rest)
+
+
+LOOP = "int main() { int i = 0; while (1) { i = i + 1; } return 0; }"
+
+
+class TestStepLimit(unittest.TestCase):
+    """Every VM, the CLI's included, stopped after 1,000,000 steps and called a finite loop 'infinite'."""
+
+    def test_the_message_does_not_claim_an_infinite_loop(self):
+        vm = VirtualMachine(build(LOOP), max_steps=1000)
+        with self.assertRaisesRegex(VMError, r"stopped after 1000 steps \(possible infinite loop; max_steps limits each run\)"):
+            vm.execute()
+
+    def test_max_steps_none_means_no_limit(self):
+        vm = VirtualMachine(build('int main() { printf("ok"); return 0; }'), max_steps=None)
+        vm.steps = 5_000_000  # as if a long run had already happened
+        vm.execute()
+        self.assertEqual(vm.stdout, ["ok"])
+
+    def test_the_cli_runs_without_a_step_limit(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "p.c")
+            with open(path, "w") as f:
+                f.write(LOOP)
+            app = MiniC_CLI()
+            with contextlib.redirect_stdout(io.StringIO()):
+                app.do_compile(path)
+        self.assertIsNone(app.debugger.vm.max_steps)
+
+    def test_ctrl_c_pauses_the_debugger_instead_of_ending_it(self):
+        dbg = DebuggerCLI(VirtualMachine(build(LOOP), max_steps=3_000_000))
+        buf, handler = io.StringIO(), signal.getsignal(signal.SIGINT)
+        for _ in range(2):
+            timer = threading.Timer(0.2, _thread.interrupt_main)  # Ctrl-C, delivered to this (main) thread
+            try:
+                with contextlib.redirect_stdout(buf):
+                    timer.start()
+                    dbg.onecmd("continue")
+                    timer.join()
+            except KeyboardInterrupt:
+                self.fail("Ctrl-C escaped the debugger")
+        out = buf.getvalue()
+        self.assertEqual(out.count("Interrupted (Ctrl-C) at instruction"), 2, out)
+        self.assertNotIn("Runtime Dump", out)
+        self.assertIs(signal.getsignal(signal.SIGINT), handler)  # restored after each run
 
 
 if __name__ == "__main__":
