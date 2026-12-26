@@ -7,6 +7,8 @@ Rule-based checks behind the IDE's "Check Code" button. Not AI: two AST rules.
 analyze() returns (explanation, fixed_code). fixed_code is the source with one suggested
 edit, or the source unchanged when no edit can be placed safely.
 """
+import operator
+
 from lexer import Lexer
 from mini_parser import Parser
 from tokens import TokenType
@@ -37,6 +39,40 @@ def names(node):
     return {n.name for n in walk(node) if isinstance(n, Identifier)}
 
 
+COMPARE = {'==': operator.eq, '!=': operator.ne, '<': operator.lt, '<=': operator.le,
+           '>': operator.gt, '>=': operator.ge}
+
+
+def nonzero_when(test, truth):
+    """Variables that cannot be 0 when `test` evaluates to truth."""
+    if isinstance(test, Identifier):
+        return {test.name} if truth else set()
+    if isinstance(test, UnaryOp) and test.op == '!':
+        return nonzero_when(test.right, not truth)
+    if not isinstance(test, BinaryOp):
+        return set()
+    if (test.op, truth) in (('&&', True), ('||', False)):  # both sides had that value
+        return nonzero_when(test.left, truth) | nonzero_when(test.right, truth)
+    if test.op in COMPARE:  # `d != 0`, `d > 0`, `5 == d`: would `d = 0` give the other result?
+        for var, lit, zero_first in ((test.left, test.right, True), (test.right, test.left, False)):
+            if isinstance(var, Identifier) and isinstance(lit, Literal) and lit.value.isdigit():
+                k = int(lit.value)
+                if COMPARE[test.op](*((0, k) if zero_first else (k, 0))) != truth:
+                    return {var.name}
+    return set()
+
+
+def always_leaves(node):
+    """True when every path through node ends in return, break or continue."""
+    if isinstance(node, (ReturnStatement, BreakStatement, ContinueStatement)):
+        return True
+    if isinstance(node, Block):
+        return any(always_leaves(s) for s in node.statements)
+    if isinstance(node, IfStatement):
+        return always_leaves(node.then_branch) and always_leaves(node.else_branch)
+    return False
+
+
 def target_name(target):
     """`x`, `x[i]`, `x.f`, `x->f` and `*x` all name x."""
     while isinstance(target, (ArrayAccess, StructAccess, UnaryOp)):
@@ -57,7 +93,7 @@ class HeuristicAnalyzer:
         self.fixed_code = source_code
         self.issue_found = False
         self.known_zero = {}       # variable -> line of the `x = 0` that is still in effect
-        self.guarded = set()       # variables a surrounding test (`if (x)`, `x && ...`) may rule 0 out for
+        self.guarded = set()       # variables a test (`if (x != 0)`, `x && ...`) has shown are not 0 here
         self.address_taken = set() # variables that may change through a pointer
         self.globals = set()       # globals a call may change
         self.const_zero = {}       # global -> line of its `= 0`, for globals nothing ever changes
@@ -162,24 +198,27 @@ class HeuristicAnalyzer:
         """After a branch or loop, keep only zeros that every path left untouched."""
         self.known_zero = {k: v for k, v in states[0].items() if all(s.get(k) == v for s in states[1:])}
 
-    def _visit_guarded(self, test, *parts):
-        """Visit parts that run only after `test` was evaluated: its variables may not be 0 there."""
+    def _visit_guarded(self, nonzero, *parts):
+        """Visit parts that run only where the variables in nonzero cannot be 0."""
         saved = self.guarded
-        self.guarded = saved | names(test)
+        self.guarded = saved | nonzero
         for p in parts:
             self.visit(p)
         self.guarded = saved
 
     def visit_IfStatement(self, node: IfStatement):
-        self.visit(node.condition)
+        cond = node.condition
+        self.visit(cond)
         before = dict(self.known_zero)
-        self._visit_guarded(node.condition, node.then_branch)
+        self._visit_guarded(nonzero_when(cond, True), node.then_branch)
         after_then, self.known_zero = self.known_zero, dict(before)
-        self._visit_guarded(node.condition, node.else_branch)
+        self._visit_guarded(nonzero_when(cond, False), node.else_branch)
         self._keep_unchanged(before, after_then, self.known_zero)
-        if any(isinstance(n, (ReturnStatement, BreakStatement, ContinueStatement)) for n in walk(node)):
-            for name in names(node.condition):  # code after `if (d == 0) return;` runs only when d != 0
-                self.known_zero.pop(name, None)
+        # code after `if (d == 0) return;` runs only when the test was false
+        if always_leaves(node.then_branch):
+            self.guarded = self.guarded | nonzero_when(cond, False)
+        if always_leaves(node.else_branch):
+            self.guarded = self.guarded | nonzero_when(cond, True)
 
     def visit_WhileStatement(self, node: WhileStatement):
         self.visit(node.condition)
@@ -194,7 +233,7 @@ class HeuristicAnalyzer:
 
     def _visit_loop(self, condition, *parts):
         before = dict(self.known_zero)
-        self._visit_guarded(condition, *parts)
+        self._visit_guarded(nonzero_when(condition, True), *parts)
         self._keep_unchanged(before, self.known_zero)  # the loop may run zero times
 
     # --- rule 1: loop condition never changes ---------------------------------------
@@ -255,8 +294,8 @@ class HeuristicAnalyzer:
 
     def visit_BinaryOp(self, node: BinaryOp):
         self.visit(node.left)
-        if node.op in ('&&', '||'):  # the right side runs only once the left side has been tested
-            self._visit_guarded(node.left, node.right)
+        if node.op in ('&&', '||'):  # the right side runs only when the left side was true (&&) / false (||)
+            self._visit_guarded(nonzero_when(node.left, node.op == '&&'), node.right)
         else:
             self.visit(node.right)
         if node.op != '/' or self.issue_found:

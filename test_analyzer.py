@@ -83,6 +83,41 @@ class TestDivisionRule(unittest.TestCase):
             self.assertEqual(check(src)[0], NO_ISSUES, body)
             self.assertEqual(output(src), want)
 
+    def test_more_guards_that_rule_out_zero(self):
+        progs = {
+            "if (d) { x = 100 / d; }": "0",
+            "if (!d) { x = 3; } else { x = 100 / d; }": "3",
+            "if (d == 5) { x = 100 / d; }": "0",
+            "if (0 < d) { x = 100 / d; }": "0",
+            "if (d == 0) { x = 1; } else if (100 / d > 2) { x = 2; }": "1",
+            "if (d == 0) return 3; x = 100 / d;": "",
+            "if (d != 0) { x = 1; } else { return 0; } x = 100 / d;": "",
+            "int k = 0; while (k < 5) { k++; if (d == 0) break; x = 100 / d; }": "0",
+        }
+        for body, want in progs.items():
+            src = f"int main() {{\n    int d = 0;\n    int x = 0;\n    {body}\n    printf(\"%d\", x);\n    return 0;\n}}"
+            self.assertEqual(check(src)[0], NO_ISSUES, body)
+            self.assertEqual(output(src), want)
+
+    def test_tests_that_leave_the_divisor_zero_are_not_guards(self):
+        progs = {  # each divides by zero; every test here mentioned d (or i), which used to hide it
+            "if (d == 0) { x = 100 / d; }": 4,
+            "if (!d) { x = 100 / d; }": 4,
+            "if (d != 0) { x = 1; } else { x = 100 / d; }": 4,
+            "if (d != 0 || 100 / d > 5) { x = 7; }": 4,
+            "if (d != 0) { return 1; }\n    x = 100 / d;": 5,
+            "if (x == 1) { x = 1; } else if (d > 0) { x = 100 / d; } else { x = 50 / d; }": 4,
+            "while (d == 0) { x = 100 / d; d = 1; }": 4,
+            "if (x > 9 && d == 0 || 100 / d > 1) { x = 5; }": 4,
+            "int i = 0; while (i < 3) { x = x + 100 / i; i = i + 1; }": 4,
+            "int i; for (i = 0; i < 3; i++) x = x + 100 / i;": 4,
+        }
+        for body, line in progs.items():
+            src = f"int main() {{\n    int d = 0;\n    int x = 0;\n    {body}\n    printf(\"%d\", x);\n    return 0;\n}}"
+            msg, fixed = check(src)
+            self.assertIn(f"Possible division by zero on line {line}:", msg, body)
+            output(fixed)  # the suggested edit runs without dividing by zero
+
     def test_a_test_covers_only_the_code_it_guards(self):
         for body in ("if (d != 0) { x = 100 / d; } x = 100 / d;", "if (d != 0) { d = 0; x = 100 / d; }"):
             msg = check(f"int main() {{\n    int d = 0;\n    int x = 0;\n    {body}\n    return x;\n}}")[0]
