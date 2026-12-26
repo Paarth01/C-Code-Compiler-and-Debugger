@@ -217,6 +217,12 @@ class TestFolding(unittest.TestCase):
         self.assertIn(("LOAD_CONST", "6"), ir)  # the array size
         self.assertEqual(output(src), "5 4")
 
+    def test_folding_wraps_constants_as_the_vm_does(self):
+        # Mini C has only int, so a constant above INT_MAX wraps (gcc would make it long long).
+        # Folded, 2147483648 / 2 was 1073741824; computed at run time it was -1073741824.
+        src = "int main() { int two = 2; int a = 2147483648 / 2; int b = 2147483648 / two; printf(\"%d %d\", a, b); return 0; }"
+        self.assertEqual(output(src), "-1073741824 -1073741824")
+
     def test_an_assignment_target_stays_an_lvalue(self):
         from ast_nodes import ArrayAccess
         from optimizer import ConstantFolder

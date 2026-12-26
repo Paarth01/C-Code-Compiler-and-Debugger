@@ -37,8 +37,9 @@ class ConstantFolder:
         # Trims explicitly static integer logic loops saving runtime calculation parameters
         if isinstance(node.left, Literal) and isinstance(node.right, Literal):
             try:
-                left_val = int(node.left.value)
-                right_val = int(node.right.value)
+                # Wrapped as LOAD_CONST wraps them, so folding never changes the result (2147483648 / 2).
+                left_val = wrap32(int(node.left.value))
+                right_val = wrap32(int(node.right.value))
                 if node.op == '+': return Literal(str(wrap32(left_val + right_val)), line=node.line)
                 elif node.op == '-': return Literal(str(wrap32(left_val - right_val)), line=node.line)
                 elif node.op == '*': return Literal(str(wrap32(left_val * right_val)), line=node.line)
