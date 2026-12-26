@@ -34,6 +34,15 @@ class TestApi(unittest.TestCase):
         self.assertEqual(len(body["trace"]), 10_000)
         self.assertTrue(body["trace_truncated"])
 
+    def test_run_trace_does_not_copy_memory_on_every_step(self):
+        src = "int main() { int a[3000]; int i = 0; while (i < 3000) { a[i] = i; i++; } printf(\"%d\", a[2999]); return 0; }"
+        r = self.client.post("/run", json={"source_code": src})
+        body = r.json()
+        self.assertEqual(body["stdout"], ["2999"])
+        self.assertNotIn("physical_memory", body["trace"][-1])  # was a full copy in each of 10,000 entries
+        self.assertGreaterEqual(len(body["physical_memory"]), 3000)  # the final memory, sent once
+        self.assertLess(len(r.content), 3_000_000)  # was about 40 MB
+
     def test_step_reports_halted_with_the_output(self):
         sid = self.start()
         for _ in range(100):

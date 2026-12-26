@@ -24,7 +24,7 @@ class VirtualMachine:
     def __init__(self, instructions: List[Instruction], max_steps: int = 1_000_000, trace_limit: int = 10_000):
         self.instructions = instructions
         self.max_steps = max_steps      # bounds every run, so an infinite loop ends in a VMError
-        self.trace_limit = trace_limit  # trace entries kept (each copies memory); 0 = no trace
+        self.trace_limit = trace_limit  # trace entries kept (stack + top-frame variables); 0 = no trace
         self.steps = 0
         self.ip = 0                 
         self.stack = []             
@@ -117,7 +117,6 @@ class VirtualMachine:
                 "operand": operand if operand is not None else "",
                 "stack": list(self.stack),
                 "memory": self.current_memory,
-                "physical_memory": dict(self.memory)
             })
 
         if opcode == "HALT":
