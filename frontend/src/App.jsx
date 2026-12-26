@@ -94,9 +94,13 @@ function App() {
       
       if (!data.success) {
         addLog(`Execution Error: ${data.error}`, 'error');
+        // Still show what the program printed (and its state) up to the error.
+        setMemory(data.final_memory || {});
+        setStack(data.final_stack || []);
+        setStdout(data.stdout || []);
         return;
       }
-      
+
       setMemory(data.final_memory);
       setStack(data.final_stack);
       setStdout(data.stdout || []);
@@ -157,6 +161,14 @@ function App() {
           const msg = JSON.parse(event.data);
           if (msg.status === "ERROR") {
               addLog(`Debugger Action Error: ${msg.error}`, 'error');
+              if (msg.is_halted) {
+                  // A runtime fault ends the program: show its output and state, then end the session.
+                  // (A "Session is busy" reply has no state and leaves the session open.)
+                  setMemory(msg.memory || {});
+                  setStack(msg.stack || []);
+                  setStdout(msg.stdout || []);
+                  handleStop();
+              }
               return;
           }
           
