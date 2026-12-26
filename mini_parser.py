@@ -332,8 +332,12 @@ class Parser:
 
     def parse_primary(self) -> ASTNode:
         """Leaf Node generator matching endpoints, functions, and deeply enclosed contexts."""
-        if self.match(TokenType.NUMBER) or self.match(TokenType.STRING):
+        if self.match(TokenType.NUMBER):
             return Literal(self.previous().value, line=self.previous().line)
+        if self.match(TokenType.STRING):
+            # Keep the quotes: they mark the value as a string all the way to the VM, so "007"
+            # or " 0" is never read as a number. (semantic.py and PRINT rely on them.)
+            return Literal(f'"{self.previous().value}"', line=self.previous().line)
             
         if self.match(TokenType.IDENTIFIER):
             ident_t = self.previous()

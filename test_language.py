@@ -165,5 +165,28 @@ class TestUnsupportedStructs(unittest.TestCase):
         self.assertEqual(output(src), "8 3")
 
 
+class TestStringLiterals(unittest.TestCase):
+    """String literals lost their quotes in the lexer, so the VM's LOAD_CONST turned any
+    string that int() accepts into a number: printf("007") printed 7 and returned 1."""
+
+    def test_number_like_strings_print_verbatim(self):
+        src = 'int main() { printf("10 "); printf("20 "); printf("007"); printf("1_000"); printf("\\n"); return 0; }'
+        self.assertEqual(output(src), "10 20 0071_000\n")  # was "102071000\n"
+
+    def test_printf_returns_the_length_of_the_real_text(self):
+        src = 'int main() { int n; n = printf("007"); printf("\\n%d\\n", n); int m = printf("  42"); printf("|%d", m); return 0; }'
+        self.assertEqual(output(src), "007\n3\n  42|4")  # was "7\n1\n42|2"
+
+    def test_string_in_a_loop(self):
+        src = 'int main() { int i; for (i = 1; i < 4; i++) { printf("%d", i); printf(" 0"); } return 0; }'
+        self.assertEqual(output(src), "1 02 03 0")  # was "102030"
+
+    def test_a_string_is_not_an_int(self):
+        # Mini C has no char*; `x = "12";` used to store the number 12.
+        from exceptions import SemanticError
+        with self.assertRaises(SemanticError):
+            build('int main() { int x; x = "12"; return 0; }')
+
+
 if __name__ == "__main__":
     unittest.main()
