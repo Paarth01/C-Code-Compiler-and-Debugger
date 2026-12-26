@@ -206,5 +206,27 @@ class TestIntegerLiterals(unittest.TestCase):
                     build('int main() { printf("%d", ' + lit + '); return 0; }')
 
 
+class TestFolding(unittest.TestCase):
+    """The folder skipped array sizes and the sub-expressions of assignment targets."""
+
+    def test_array_sizes_and_target_indexes_are_folded(self):
+        src = "int main() { int a[2 * 3]; a[1 + 1] = 5; int *p = a; *(p + (2 - 1)) = 4; printf(\"%d %d\", a[2], a[1]); return 0; }"
+        ir = [(i.opcode, i.operand) for i in build(src)]
+        self.assertNotIn("MUL", [op for op, _ in ir])
+        self.assertEqual([op for op, _ in ir].count("SUB"), 0)
+        self.assertIn(("LOAD_CONST", "6"), ir)  # the array size
+        self.assertEqual(output(src), "5 4")
+
+    def test_an_assignment_target_stays_an_lvalue(self):
+        from ast_nodes import ArrayAccess
+        from optimizer import ConstantFolder
+        from lexer import Lexer
+        from mini_parser import Parser
+        ast = ConstantFolder().optimize(Parser(Lexer("int a[4]; a[1 + 2] = 1 + 1;").tokenize()).parse_program())
+        target = ast.statements[1].target
+        self.assertIsInstance(target, ArrayAccess)
+        self.assertEqual((target.index_node.value, ast.statements[1].value.value), ("3", "2"))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -8,7 +8,7 @@ Future Extensibility Hooks:
 - Dead Code Elimination (trimming un-reachably pathed branch ASTs post 'return').
 """
 
-from ast_nodes import Program, VarDeclaration, Assignment, BinaryOp, Literal, Identifier, ASTNode
+from ast_nodes import BinaryOp, Literal, Identifier, ASTNode
 from virtual_machine import c_div, wrap32
 
 class ConstantFolder:
@@ -27,18 +27,8 @@ class ConstantFolder:
                 setattr(node, name, [self.optimize(v) if isinstance(v, ASTNode) else v for v in value])
         return node
 
-    def visit_Program(self, node: Program):
-        node.statements = [self.optimize(stmt) for stmt in node.statements]
-        return node
-
-    def visit_VarDeclaration(self, node: VarDeclaration):
-        if node.value:
-            node.value = self.optimize(node.value)
-        return node
-
-    def visit_Assignment(self, node: Assignment):
-        node.value = self.optimize(node.value)
-        return node
+    # Only a BinaryOp folds into a Literal, and a BinaryOp is never an lvalue, so generic_visit
+    # can fold inside assignment targets (`a[1 + 1] = 5`) and array sizes without breaking them.
 
     def visit_BinaryOp(self, node: BinaryOp):
         node.left = self.optimize(node.left)
