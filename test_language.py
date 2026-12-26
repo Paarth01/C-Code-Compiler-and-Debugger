@@ -87,5 +87,52 @@ class TestForInitScope(unittest.TestCase):
             build("int main() { for (int i = 0; i < 3; i++) { } return i; }")
 
 
+class TestPointerTypes(unittest.TestCase):
+    """`!p` was typed as a pointer, `p + 1` as int, and arrays never decayed to pointers, so
+    `r = !p;`, `p = p + 1;` and `p = a;` were rejected as type mismatches."""
+
+    def test_not_of_a_pointer_is_an_int(self):
+        src = "int main() { int x = 5; int *p; int r; p = &x; r = !p; printf(\"%d \", r); r = !*p; printf(\"%d \", r); r = !(p + 1) + 1; printf(\"%d\", r); return 0; }"
+        self.assertEqual(output(src), "0 0 1")
+
+    def test_pointer_step_in_a_for_update(self):
+        src = "int main() { int a[3]; a[0] = 1; a[1] = 2; a[2] = 3; int s = 0; int *p = a; for (; p < &a[3]; p = p + 1) s = s + *p; printf(\"%d\", s); return 0; }"
+        self.assertEqual(output(src), "6")
+
+    def test_array_decays_when_assigned(self):
+        self.assertEqual(output("int main() { int a[2]; a[1] = 9; int *p; p = a; printf(\"%d\", p[1]); return 0; }"), "9")
+        src = "struct V { int *data; }; int main() { int buf[2]; buf[0] = 4; struct V v; v.data = buf; printf(\"%d\", v.data[0]); return 0; }"
+        self.assertEqual(output(src), "4")
+
+    def test_pointer_arithmetic_and_differences(self):
+        src = """
+        int sum(int *v, int n) { int s = 0; int *end = v + n; while (v < end) { s = s + *v; v = v + 1; } return s; }
+        int main() {
+            int a[4]; a[0] = 1; a[1] = 2; a[2] = 3; a[3] = 4;
+            int *p; int *q; int d; int r;
+            p = a; q = p + 3; d = q - p; r = (q > p) + (p == a);
+            q = 1 + p; q = q - 1;
+            printf("%d %d %d %d %d", d, r, *q, sum(a, 4), sum(a + 1, 2));
+            return 0;
+        }
+        """
+        self.assertEqual(output(src), "3 2 1 10 5")
+
+    def test_mismatched_assignments_are_still_rejected(self):
+        from exceptions import SemanticError
+        for body in ("int x; int *p; x = p;", "int x; int *p; x = p + 1;", "int a[2]; int *p; a = p;",
+                     "int a[2]; int b[2]; a = b;", "int *p; int **q; p = q;"):
+            with self.subTest(body=body), self.assertRaises(SemanticError):
+                build("int main() { " + body + " return 0; }")
+
+    def test_struct_pointer_arithmetic_is_rejected(self):
+        # Typed as a pointer now, `&s + 1` would reach the VM, which steps every pointer by one cell.
+        from exceptions import SemanticError
+        for body in ("return (&s + 1)->x;", "int d = &t - &s;"):
+            with self.subTest(body=body):
+                with self.assertRaisesRegex(SemanticError, "not supported"):
+                    build("struct P { int x; int y; }; int main() { struct P s; struct P t; " + body + " return 0; }")
+
+
 if __name__ == "__main__":
     unittest.main()

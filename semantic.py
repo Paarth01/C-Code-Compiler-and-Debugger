@@ -13,6 +13,11 @@ from ast_nodes import (
     StructDeclaration, StructAccess, ArrayAccess, ForStatement, BreakStatement, ContinueStatement, UpdateExpression
 )
 
+def decay(type_str):
+    """An array used as a value is a pointer to its first element (INT[] -> INT*)."""
+    return type_str[:-2] + '*' if type_str and type_str.endswith('[]') else type_str
+
+
 class SymbolTable:
     """
     Simulates environment encapsulation pushing explicit hierarchical variables arrays.
@@ -181,18 +186,27 @@ class SemanticAnalyzer:
             raise SemanticError(f"Semantic Error at line {node.line}: Cannot assign to address-of expression.")
             
         var_type = self.analyze(node.target)
-        expr_type = self.analyze(node.value)
+        expr_type = decay(self.analyze(node.value))
         if expr_type and expr_type != var_type:
              raise SemanticError(f"Semantic Error at line {node.line}: Type mismatch out of bounds. Expected {var_type}, got {expr_type}.")
 
     def visit_BinaryOp(self, node: BinaryOp):
-        left_type = self.analyze(node.left)
-        right_type = self.analyze(node.right)
-        # Bypassing strict INT requirement to allow pointer addition/subtraction flexibly for MVP
-        return 'INT'
+        left_type = decay(self.analyze(node.left)) or 'INT'
+        right_type = decay(self.analyze(node.right)) or 'INT'
+        left_ptr, right_ptr = left_type.endswith('*'), right_type.endswith('*')
+        if node.op in ('+', '-') and (left_ptr or right_ptr):
+            ptr_type = left_type if left_ptr else right_type
+            if ptr_type.startswith('STRUCT ') and ptr_type.count('*') == 1:
+                # The VM steps pointers by one cell, which is right only for int and pointer targets.
+                raise SemanticError(f"Semantic Error at line {node.line}: Pointer arithmetic on '{ptr_type}' is not supported.")
+            if not (left_ptr and right_ptr) and (node.op == '+' or left_ptr):
+                return ptr_type  # pointer +/- int
+        return 'INT'  # pointer - pointer, comparisons, logic and int arithmetic
 
     def visit_UnaryOp(self, node: UnaryOp):
         right_type = self.analyze(node.right)
+        if node.op == '!':
+            return 'INT'
         if not right_type: return None
         if node.op == '&':
             return right_type + '*'
