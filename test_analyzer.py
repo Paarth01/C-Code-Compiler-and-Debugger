@@ -286,5 +286,35 @@ class TestErrors(unittest.TestCase):
         self.assertEqual(fixed, "int main( {")
 
 
+
+class TestFinalReview(unittest.TestCase):
+    """Leftovers from the final review of the checks."""
+
+    def test_a_global_written_outside_a_shadowing_block_is_not_constant(self):
+        for src in ("int n = 0;\nint bump() {\n    { int n = 9; printf(\"%d \", n); }\n    n++;\n    return 0;\n}\n"
+                    "int main() {\n    bump();\n    printf(\"%d\", 10 / n);\n    return 0;\n}",
+                    "int z = 0;\nint f() { for (int z = 1; z < 2; z++) { } z = 4; return 0; }\n"
+                    "int main() { f(); printf(\"%d\", 10 / z); return 0; }"):
+            self.assertEqual(check(src)[0], NO_ISSUES)  # was flagged, and the edit changed the output
+
+    def test_a_guard_set_in_the_body_does_not_cover_the_for_update(self):
+        for body in ("for (i = 0; i < 3; i = i + 10 / d) {\n        if (d == 0) continue;\n    }",
+                     "for (i = 0; i < 3; i = i + 10 / d)\n        if (!d) continue;"):
+            src = f"int main() {{\n    int d = 0;\n    int i;\n    {body}\n    return 0;\n}}"
+            self.assertIn("'d' still holds the 0 assigned on line 2", check(src)[0])  # continue runs the update
+
+    def test_guard_literals_wrap_like_the_vm(self):
+        for test in ("if (d < 2147483648) { printf(\"small\"); } else { x = 10 / d; }",
+                     "if (d >= 4294967296) { x = 10 / d; }"):
+            src = f"int main() {{\n    int d = 0;\n    int x = 0;\n    {test}\n    return x;\n}}"
+            self.assertIn("'d' still holds the 0", check(src)[0])  # 2147483648 is -2147483648 in Mini C
+
+    def test_a_branch_that_leaves_does_not_hide_the_other_branchs_zero(self):
+        for body in ("if (x > 5) return 1;\n    else d = 0;", "if (d != 0) { d = 0; } else { return 1; }"):
+            src = f"int main() {{\n    int d = 7;\n    int x = 3;\n    {body}\n    printf(\"%d\", 10 / d);\n    return 0;\n}}"
+            msg, fixed = check(src)
+            self.assertIn("Possible division by zero on line", msg)  # was missed: the leaving branch's state counted
+            self.assertEqual(output(fixed), "10")
+
 if __name__ == "__main__":
     unittest.main()

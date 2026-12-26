@@ -13,6 +13,7 @@ from contextlib import contextmanager
 from lexer import Lexer
 from mini_parser import Parser
 from tokens import TokenType
+from virtual_machine import wrap32
 from ast_nodes import (
     ASTNode, Program, Block, IfStatement, WhileStatement, ForStatement, BreakStatement,
     ContinueStatement, ReturnStatement, VarDeclaration, Assignment, UpdateExpression,
@@ -57,7 +58,7 @@ def nonzero_when(test, truth):
     if test.op in COMPARE:  # `d != 0`, `d > 0`, `5 == d`: would `d = 0` give the other result?
         for var, lit, zero_first in ((test.left, test.right, True), (test.right, test.left, False)):
             if isinstance(var, Identifier) and isinstance(lit, Literal) and lit.value.isdigit():
-                k = int(lit.value)
+                k = wrap32(int(lit.value))  # as Mini C loads it: 4294967296 is 0
                 if COMPARE[test.op](*((0, k) if zero_first else (k, 0))) != truth:
                     return {var.name}
     return set()
@@ -72,6 +73,27 @@ def always_leaves(node):
     if isinstance(node, IfStatement):
         return always_leaves(node.then_branch) and always_leaves(node.else_branch)
     return False
+
+
+def written(node):
+    return {target_name(n.target) for n in walk(node) if isinstance(n, (Assignment, UpdateExpression))}
+
+
+def global_writes(node, local):
+    """Names node assigns or ++/--es while they still mean the global. local: the names the
+    enclosing scopes have declared so far (a scope's own set grows as its declarations run)."""
+    if isinstance(node, (Block, ForStatement)):
+        local = set(local)
+    out = set()
+    if isinstance(node, (Assignment, UpdateExpression)) and target_name(node.target) not in local:
+        out.add(target_name(node.target))
+    for value in vars(node).values():
+        for child in value if isinstance(value, list) else [value]:
+            if isinstance(child, ASTNode):
+                out |= global_writes(child, local)
+    if isinstance(node, VarDeclaration):
+        local.add(node.var_name)  # in scope from here on, after its own initialiser
+    return out
 
 
 def target_name(target):
@@ -152,12 +174,8 @@ class HeuristicAnalyzer:
         decls = [s for s in node.statements if isinstance(s, VarDeclaration)]
         written = set()
         for s in node.statements:
-            w = {target_name(n.target) for n in walk(s) if isinstance(n, (Assignment, UpdateExpression))}
-            if isinstance(s, FunctionDeclaration):
-                # ponytail: a function that declares the name anywhere is taken to write only its own
-                # variable, so `{ int z; } z = 1;` in one function is missed; per-scope names would fix it
-                w -= {name for _, name in s.params} | {n.var_name for n in walk(s) if isinstance(n, VarDeclaration)}
-            written |= w
+            params = {name for _, name in s.params} if isinstance(s, FunctionDeclaration) else set()
+            written |= global_writes(s, params)
         self.const_zero = {s.var_name: s.line for s in decls
                            if isinstance(s.value, Literal) and s.value.value == '0'
                            and s.var_name not in written | self.address_taken}
@@ -231,8 +249,8 @@ class HeuristicAnalyzer:
     def _visit_guarded(self, nonzero, *parts):
         """Visit parts that run only where the variables in nonzero cannot be 0."""
         saved = self.guarded
-        self.guarded = saved | nonzero
-        for p in parts:
+        for p in parts:  # reset per part: `if (d == 0) continue;` in a body does not guard the for-update
+            self.guarded = saved | nonzero
             self.visit(p)
         self.guarded = saved
 
@@ -243,12 +261,20 @@ class HeuristicAnalyzer:
         self._visit_guarded(nonzero_when(cond, True), node.then_branch)
         after_then, self.known_zero = self.known_zero, dict(before)
         self._visit_guarded(nonzero_when(cond, False), node.else_branch)
-        self._keep_unchanged(before, after_then, self.known_zero)
+        then_leaves, else_leaves = always_leaves(node.then_branch), always_leaves(node.else_branch)
+        if then_leaves and not else_leaves:
+            pass  # only the else path reaches the code after the if: keep its state
+        elif else_leaves and not then_leaves:
+            self.known_zero = after_then
+        else:
+            self._keep_unchanged(before, after_then, self.known_zero)
         # code after `if (d == 0) return;` runs only when the test was false
-        if always_leaves(node.then_branch):
-            self.guarded = self.guarded | nonzero_when(cond, False)
-        if always_leaves(node.else_branch):
-            self.guarded = self.guarded | nonzero_when(cond, True)
+        # code after `if (d == 0) return;` runs only when the test was false, unless the branch
+        # that falls through changed the variable (`if (d != 0) { d = 0; } else return 1;`)
+        if then_leaves:
+            self.guarded = self.guarded | (nonzero_when(cond, False) - written(node.else_branch))
+        if else_leaves:
+            self.guarded = self.guarded | (nonzero_when(cond, True) - written(node.then_branch))
 
     def visit_WhileStatement(self, node: WhileStatement):
         self.visit(node.condition)
