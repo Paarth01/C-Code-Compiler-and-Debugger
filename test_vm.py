@@ -4,6 +4,8 @@ import contextlib
 import io
 import os
 import signal
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -152,6 +154,18 @@ class TestStepLimit(unittest.TestCase):
         self.assertEqual(out.count("Interrupted (Ctrl-C) at instruction"), 2, out)
         self.assertNotIn("Runtime Dump", out)
         self.assertIs(signal.getsignal(signal.SIGINT), handler)  # restored after each run
+
+
+class TestEndOfInput(unittest.TestCase):
+    """cli.py and debugger.py had no do_EOF, so end of input printed 'Unknown syntax: EOF' forever."""
+
+    def test_both_shells_exit_at_end_of_input(self):
+        here = os.path.dirname(os.path.abspath(__file__))
+        for script in ("cli.py", "debugger.py"):
+            done = subprocess.run([sys.executable, "-B", os.path.join(here, script)], input="list\n",
+                                  capture_output=True, text=True, timeout=10, cwd=here)  # used to spin until killed
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn("Goodbye", done.stdout)
 
 
 if __name__ == "__main__":

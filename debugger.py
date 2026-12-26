@@ -136,6 +136,11 @@ class DebuggerCLI(cmd.Cmd):
         """exit: Alias for quit."""
         return self.do_quit(arg)
 
+    def do_EOF(self, arg):
+        """EOF (Ctrl-D, or Ctrl-Z then Enter on Windows): Exit, as quit does."""
+        print()
+        return self.do_quit(arg)
+
 
 def main():
     example_code = "int a = 5; int b = a + 2 * 3;"

@@ -126,6 +126,11 @@ class MiniC_CLI(cmd.Cmd):
         """exit: Alias for quit."""
         return self.do_quit(arg)
 
+    def do_EOF(self, arg):
+        """EOF (Ctrl-D, or Ctrl-Z then Enter on Windows): Exit, as quit does."""
+        print()
+        return self.do_quit(arg)
+
 
 def main():
     if len(sys.argv) > 1:
