@@ -13,10 +13,15 @@ def c_div(left: int, right: int) -> int:
     return wrap32(q if (left < 0) == (right < 0) else -q)
 
 
+STACK_BASE = 1000      # variables and frames get cells from here up...
+HEAP_BASE = 1_000_000  # ...and never reach malloc's cells, which start here
+
+
 class CallFrame:
     """Represents an isolated functional scope instantiation frame."""
-    def __init__(self, return_ip: int):
+    def __init__(self, return_ip: int, stack_addr: int):
         self.return_ip = return_ip
+        self.stack_addr = stack_addr  # next free cell at the call; RET frees the callee's cells
         self.env = {} # Local variables mapping name -> virtual address
 
 class VirtualMachine:
@@ -33,8 +38,8 @@ class VirtualMachine:
         self.call_stack: List[CallFrame] = []
         
         self.memory = {}
-        self.next_stack_addr = 1000
-        self.heap_addr = 5000
+        self.next_stack_addr = STACK_BASE
+        self.heap_addr = HEAP_BASE
         
         self.trace_logs = []        
         self.breakpoints = set()
@@ -129,6 +134,8 @@ class VirtualMachine:
                  raise VMError(f"Runtime Error at line {line}: missing size for ALLOC_VAR")
             size = self.stack.pop()
             addr = self.next_stack_addr
+            if addr + int(size) > HEAP_BASE:
+                raise VMError(f"Runtime Error at line {line}: stack overflow (variables would run into the heap at {HEAP_BASE}).")
             self.next_stack_addr += int(size)
             self.stack.append(addr)
             
@@ -244,7 +251,7 @@ class VirtualMachine:
 
         # --- Functional Hardware Routing ---
         elif opcode == "CALL":
-            self.call_stack.append(CallFrame(return_ip=self.ip + 1))
+            self.call_stack.append(CallFrame(return_ip=self.ip + 1, stack_addr=self.next_stack_addr))
             self.ip = int(operand)
             return True
             
@@ -254,6 +261,7 @@ class VirtualMachine:
                 return False
             
             frame = self.call_stack.pop()
+            self.next_stack_addr = frame.stack_addr  # the callee's cells are free again, as on a real stack
             self.ip = frame.return_ip
             return True
                 
