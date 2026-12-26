@@ -14,6 +14,8 @@ from typing import List
 from tokens import Token, TokenType
 from exceptions import LexerError
 
+DIGITS = "0123456789"  # not str.isdigit(), which also accepts '²' and other non-ASCII digits
+
 class Lexer:
     """
     Evaluates linear characters and partitions substrings cleanly without abstract syntactic contextualization.
@@ -54,10 +56,18 @@ class Lexer:
         """
         start_col = self.column
         result = ""
-        while self.current_char is not None and self.current_char.isdigit():
+        while self.current_char is not None and self.current_char in DIGITS:
             result += self.current_char
             self.advance()
-        return Token(TokenType.NUMBER, result, self.line, start_col)
+        # As in C, a leading 0 makes the constant octal (010 == 8). The value is passed on in decimal.
+        base = 8 if len(result) > 1 and result[0] == '0' else 10
+        if base == 8 and any(c in '89' for c in result):
+            raise LexerError(f"Lexical Error at line {self.line}, col {start_col}: invalid digit in octal constant '{result}'")
+        try:
+            value = str(int(result, base))
+        except ValueError:  # beyond Python's int <-> str digit limit; the VM would fail on it later
+            raise LexerError(f"Lexical Error at line {self.line}, col {start_col}: integer constant too large ({len(result)} digits)")
+        return Token(TokenType.NUMBER, value, self.line, start_col)
         
     def string(self) -> Token:
         """
@@ -67,6 +77,11 @@ class Lexer:
         self.advance() # Skip the opening quote
         result = ""
         while self.current_char is not None and self.current_char != '"':
+            if self.current_char == '\\':  # keep escapes raw for printf to decode; \" does not end the string
+                result += self.current_char
+                self.advance()
+                if self.current_char is None:
+                    break
             result += self.current_char
             self.advance()
             
@@ -113,7 +128,7 @@ class Lexer:
                 self.skip_whitespace()
                 continue
                 
-            if self.current_char.isdigit():
+            if self.current_char in DIGITS:
                 tokens.append(self.number())
                 continue
                 

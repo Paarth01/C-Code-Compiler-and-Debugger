@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import Editor from '@monaco-editor/react';
 import { Play, Bug, StepForward, FastForward, Square, Terminal, Trash2, Cpu, Wand2 } from 'lucide-react';
 
-const API_BASE = "http://127.0.0.1:8000";
+const API_BASE = import.meta.env.VITE_API_BASE ?? "http://127.0.0.1:8000";
 
 const DEFAULT_CODE = `int limit = 5 + 3;
 int count = 0;
@@ -65,15 +65,15 @@ function App() {
   const handleAutoDebug = async () => {
     clearLogs();
     try {
-      addLog("Initializing Auto Debugger Analysis...", 'info');
-      const res = await fetch(`${API_BASE}/debug/ai-analyze`, {
+      addLog("Running rule-based checks...", 'info');
+      const res = await fetch(`${API_BASE}/debug/check`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ source_code: code })
       });
       const data = await res.json();
       
-      addLog(`[AI Analysis]: ${data.explanation}`, 'warning');
+      addLog(`[Checks]: ${data.explanation}`, 'warning');
       setFixedCode(data.fixed_code);
       
     } catch (err) {
@@ -94,9 +94,13 @@ function App() {
       
       if (!data.success) {
         addLog(`Execution Error: ${data.error}`, 'error');
+        // Still show what the program printed (and its state) up to the error.
+        setMemory(data.final_memory || {});
+        setStack(data.final_stack || []);
+        setStdout(data.stdout || []);
         return;
       }
-      
+
       setMemory(data.final_memory);
       setStack(data.final_stack);
       setStdout(data.stdout || []);
@@ -157,10 +161,25 @@ function App() {
           const msg = JSON.parse(event.data);
           if (msg.status === "ERROR") {
               addLog(`Debugger Action Error: ${msg.error}`, 'error');
+              if (msg.is_halted) {
+                  // A runtime fault ends the program: show its output and state, then end the session.
+                  // (A "Session is busy" reply has no state and leaves the session open.)
+                  setMemory(msg.memory || {});
+                  setStack(msg.stack || []);
+                  setStdout(msg.stdout || []);
+                  handleStop();
+              } else if (msg.session_lost) {
+                  // The server dropped the session (e.g. evicted): leave debug mode, keep what is shown.
+                  handleStop();
+              }
               return;
           }
           
           if (msg.status === "HALTED") {
+              // Show the final state (and the program's output) before closing the session.
+              setMemory(msg.memory || {});
+              setStack(msg.stack || []);
+              setStdout(msg.stdout || []);
               handleStop();
               addLog("Execution Reached EOF smoothly.", 'success');
               return;
@@ -197,10 +216,6 @@ function App() {
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
     addLog("Continuing execution to next break...", 'info');
     wsRef.current.send(JSON.stringify({ action: "continue" }));
-  };
-
-  const fetchState = () => {
-      addLog("State is kept perfectly synced automatically over WebSocket bounds.", 'success');
   };
 
   const handleStop = () => {
@@ -277,7 +292,7 @@ function App() {
       <div className="glass-panel toolbar">
         <div className="brand">
           <div className="brand-dot"></div>
-          AI-Powered C IDE
+          Mini C IDE
         </div>
         <div className="controls">
           <button className="btn-secondary" onClick={handleCompile} disabled={sessionId !== null}>
@@ -292,7 +307,7 @@ function App() {
                 <Bug size={16} /> Debug
               </button>
               <button className="btn-secondary" style={{borderColor: '#8b5cf6', color: '#8b5cf6'}} onClick={handleAutoDebug}>
-                <Wand2 size={16} /> Auto Debug
+                <Wand2 size={16} /> Check Code
               </button>
             </>
           ) : (
@@ -305,9 +320,6 @@ function App() {
               </button>
               <button className="btn-secondary" style={{borderColor: '#ef4444', color: '#ef4444'}} onClick={handleStop}>
                 <Square size={16} /> Stop
-              </button>
-              <button className="btn-secondary" onClick={fetchState}>
-                Sync State
               </button>
             </>
           )}
@@ -346,10 +358,10 @@ function App() {
               <div style={{ flex: 1, minWidth: 0, borderLeft: '1px solid var(--glass-border)', display: 'flex', flexDirection: 'column' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 16px', background: 'rgba(0,0,0,0.2)', borderBottom: '1px solid var(--glass-border)' }}>
                   <span style={{color: 'var(--success)', fontSize: '0.9rem', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '6px'}}>
-                    <Wand2 size={16} /> AI Suggested Fix
+                    <Wand2 size={16} /> Suggested Fix
                   </span>
                   <div style={{ display: 'flex', gap: '8px' }}>
-                    <button className="btn-success" style={{padding: '6px 12px', fontSize: '0.8rem'}} onClick={() => { setCode(fixedCode); setFixedCode(null); addLog("Applied AI logical fix", "success"); }}>Apply Fix</button>
+                    <button className="btn-success" style={{padding: '6px 12px', fontSize: '0.8rem'}} onClick={() => { setCode(fixedCode); setFixedCode(null); addLog("Applied suggested fix", "success"); }}>Apply Fix</button>
                     <button className="btn-secondary" style={{padding: '6px 12px', fontSize: '0.8rem'}} onClick={() => setFixedCode(null)}>Dismiss</button>
                   </div>
                 </div>
@@ -380,9 +392,8 @@ function App() {
               {stdout.length === 0 ? (
                  <div style={{ opacity: 0.5, fontStyle: 'italic' }}>Program output will appear here...</div>
               ) : (
-                 stdout.map((line, idx) => (
-                   <div key={idx} style={{ whiteSpace: 'pre-wrap' }}>{line}</div>
-                 ))
+                 // One entry per printf call; join them so output reads as it would in a terminal.
+                 <div style={{ whiteSpace: 'pre-wrap' }}>{stdout.join("")}</div>
               )}
             </div>
           </div>
@@ -407,14 +418,14 @@ function App() {
           </div>
 
           <div className="glass-panel state-panel">
-            <div className="panel-header">Function Call Stack</div>
+            <div className="panel-header">Operand Stack</div>
             <div className="data-list">
                {stack.length === 0 ? (
-                <div className="empty-state">Call stack explicit empty.</div>
+                <div className="empty-state">Operand stack is empty.</div>
               ) : (
                 stack.map((val, idx) => (
                   <div key={idx} className="data-row">
-                    <span className="val-key">Frame {idx}</span>
+                    <span className="val-key">[{idx}]</span>
                     <span className="val-value">{val}</span>
                   </div>
                 ))

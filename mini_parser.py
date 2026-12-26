@@ -173,6 +173,8 @@ class Parser:
         update = None
         if not self.peek().type == TokenType.RPAREN:
             update = self.parse_expression()
+            if self.match(TokenType.ASSIGN):  # `i = i + 1` is an assignment, not an expression, here
+                update = Assignment(update, self.parse_expression(), line=update.line)
         self.consume(TokenType.RPAREN, "Expected ')' after for clauses")
         
         body = self.parse_statement()
@@ -246,7 +248,7 @@ class Parser:
         while self.match(TokenType.OR):
             op_t = self.previous()
             right = self.parse_logical_and()
-            left = BinaryOp(left, op_t.value, right, line=op_t.line)
+            left = BinaryOp(left, op_t.value, right, line=op_t.line, col=op_t.column)
         return left
 
     def parse_logical_and(self) -> ASTNode:
@@ -254,7 +256,7 @@ class Parser:
         while self.match(TokenType.AND):
             op_t = self.previous()
             right = self.parse_equality()
-            left = BinaryOp(left, op_t.value, right, line=op_t.line)
+            left = BinaryOp(left, op_t.value, right, line=op_t.line, col=op_t.column)
         return left
         
     def parse_equality(self) -> ASTNode:
@@ -262,7 +264,7 @@ class Parser:
         while self.match(TokenType.EQUALS, TokenType.NOT_EQUALS):
             op_t = self.previous()
             right = self.parse_relational()
-            left = BinaryOp(left, op_t.value, right, line=op_t.line)
+            left = BinaryOp(left, op_t.value, right, line=op_t.line, col=op_t.column)
         return left
         
     def parse_relational(self) -> ASTNode:
@@ -270,7 +272,7 @@ class Parser:
         while self.match(TokenType.LESS, TokenType.GREATER, TokenType.LESS_EQUAL, TokenType.GREATER_EQUAL):
             op_t = self.previous()
             right = self.parse_additive()
-            left = BinaryOp(left, op_t.value, right, line=op_t.line)
+            left = BinaryOp(left, op_t.value, right, line=op_t.line, col=op_t.column)
         return left
 
     def parse_additive(self) -> ASTNode:
@@ -278,7 +280,7 @@ class Parser:
         while self.match(TokenType.PLUS, TokenType.MINUS):
             op_t = self.previous()
             right = self.parse_multiplicative()
-            left = BinaryOp(left, op_t.value, right, line=op_t.line)
+            left = BinaryOp(left, op_t.value, right, line=op_t.line, col=op_t.column)
         return left
 
     def parse_multiplicative(self) -> ASTNode:
@@ -286,7 +288,7 @@ class Parser:
         while self.match(TokenType.STAR, TokenType.SLASH):
             op_t = self.previous()
             right = self.parse_unary()
-            left = BinaryOp(left, op_t.value, right, line=op_t.line)
+            left = BinaryOp(left, op_t.value, right, line=op_t.line, col=op_t.column)
         return left
 
     def parse_unary(self) -> ASTNode:
@@ -330,8 +332,12 @@ class Parser:
 
     def parse_primary(self) -> ASTNode:
         """Leaf Node generator matching endpoints, functions, and deeply enclosed contexts."""
-        if self.match(TokenType.NUMBER) or self.match(TokenType.STRING):
+        if self.match(TokenType.NUMBER):
             return Literal(self.previous().value, line=self.previous().line)
+        if self.match(TokenType.STRING):
+            # Keep the quotes: they mark the value as a string all the way to the VM, so "007"
+            # or " 0" is never read as a number. (semantic.py and PRINT rely on them.)
+            return Literal(f'"{self.previous().value}"', line=self.previous().line)
             
         if self.match(TokenType.IDENTIFIER):
             ident_t = self.previous()

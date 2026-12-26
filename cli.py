@@ -62,7 +62,7 @@ class MiniC_CLI(cmd.Cmd):
             instructions = generator.generate(op_ast)
             
             # Step 5: Hardware Mapping
-            vm = VirtualMachine(instructions)
+            vm = VirtualMachine(instructions, max_steps=None)  # no step limit locally: Ctrl-C pauses a long run
             self.debugger = DebuggerCLI(vm)
             
             print(f"Success! Passed 4 Compilation Stages.")
@@ -124,6 +124,11 @@ class MiniC_CLI(cmd.Cmd):
 
     def do_exit(self, arg):
         """exit: Alias for quit."""
+        return self.do_quit(arg)
+
+    def do_EOF(self, arg):
+        """EOF (Ctrl-D, or Ctrl-Z then Enter on Windows): Exit, as quit does."""
+        print()
         return self.do_quit(arg)
 
 

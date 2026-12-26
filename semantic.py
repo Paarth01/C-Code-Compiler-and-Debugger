@@ -13,6 +13,15 @@ from ast_nodes import (
     StructDeclaration, StructAccess, ArrayAccess, ForStatement, BreakStatement, ContinueStatement, UpdateExpression
 )
 
+def decay(type_str):
+    """An array used as a value is a pointer to its first element (INT[] -> INT*)."""
+    return type_str[:-2] + '*' if type_str and type_str.endswith('[]') else type_str
+
+
+def is_string(node):
+    return isinstance(node, Literal) and str(node.value).startswith('"')
+
+
 class SymbolTable:
     """
     Simulates environment encapsulation pushing explicit hierarchical variables arrays.
@@ -78,6 +87,8 @@ class SemanticAnalyzer:
         self.analyze(node.body)
 
     def visit_ForStatement(self, node: ForStatement):
+        previous_scope = self.current_scope
+        self.current_scope = SymbolTable(enclosing=previous_scope)  # `for (int i ...)`: i ends with the loop
         if node.init:
             self.analyze(node.init)
         if node.condition:
@@ -85,6 +96,7 @@ class SemanticAnalyzer:
         if node.update:
             self.analyze(node.update)
         self.analyze(node.body)
+        self.current_scope = previous_scope
 
     def visit_BreakStatement(self, node: BreakStatement):
         pass
@@ -120,12 +132,17 @@ class SemanticAnalyzer:
             self.analyze(node.value)
 
     def visit_FunctionCall(self, node: FunctionCall):
-        if node.name in ("printf", "malloc", "free"):
-            for a in node.args:
+        if node.name == "printf":
+            if not (node.args and is_string(node.args[0])):
+                raise SemanticError(f"Semantic Error at line {node.line}: printf needs a string literal as its first argument (the format).")
+            for a in node.args[1:]:
                 self.analyze(a)
-            if node.name == "malloc":
-                return "INT*"
             return "INT"
+        if node.name in ("malloc", "free"):
+            if len(node.args) != 1:
+                raise SemanticError(f"Semantic Error at line {node.line}: Function '{node.name}' expects 1 argument.")
+            self.analyze(node.args[0])
+            return "INT*" if node.name == "malloc" else "INT"
             
         if node.name not in self.functions:
             raise SemanticError(f"Semantic Error at line {node.line}: Attempted to invoke undefined function '{node.name}'.")
@@ -143,6 +160,11 @@ class SemanticAnalyzer:
 
     def visit_VarDeclaration(self, node: VarDeclaration):
         node.alloc_size = 1
+        is_struct = node.type_str.startswith("STRUCT ") and not node.type_str.endswith('*')
+        if is_struct and getattr(node, 'array_size_expr', None):
+            raise SemanticError(f"Semantic Error at line {node.line}: Arrays of structs are not supported.")
+        if is_struct and node.value:
+            raise SemanticError(f"Semantic Error at line {node.line}: Initialising a struct from another value is not supported; assign its fields one by one.")
         if getattr(node, 'array_size_expr', None):
             size_type = self.analyze(node.array_size_expr)
             if size_type != 'INT': raise SemanticError("Array size must be INT.")
@@ -178,25 +200,38 @@ class SemanticAnalyzer:
             raise SemanticError(f"Semantic Error at line {node.line}: Cannot assign to address-of expression.")
             
         var_type = self.analyze(node.target)
-        expr_type = self.analyze(node.value)
-        if expr_type and expr_type != var_type:
+        if var_type and var_type.startswith("STRUCT ") and not var_type.endswith('*'):
+            raise SemanticError(f"Semantic Error at line {node.line}: Assigning a whole struct is not supported; assign its fields one by one.")
+        expr_type = decay(self.analyze(node.value))
+        null = var_type and var_type.endswith('*') and isinstance(node.value, Literal) and str(node.value.value) == "0"
+        # malloc returns void* in C, which converts to any pointer type
+        any_ptr = var_type and var_type.endswith('*') and isinstance(node.value, FunctionCall) and node.value.name == "malloc"
+        if expr_type and expr_type != var_type and not (null or any_ptr):  # `p = 0` is C's null pointer constant
              raise SemanticError(f"Semantic Error at line {node.line}: Type mismatch out of bounds. Expected {var_type}, got {expr_type}.")
 
     def visit_BinaryOp(self, node: BinaryOp):
-        left_type = self.analyze(node.left)
-        right_type = self.analyze(node.right)
-        # Bypassing strict INT requirement to allow pointer addition/subtraction flexibly for MVP
-        return 'INT'
+        left_type = decay(self.analyze(node.left)) or 'INT'
+        right_type = decay(self.analyze(node.right)) or 'INT'
+        left_ptr, right_ptr = left_type.endswith('*'), right_type.endswith('*')
+        if node.op in ('+', '-') and (left_ptr or right_ptr):
+            ptr_type = left_type if left_ptr else right_type
+            if ptr_type.startswith('STRUCT ') and ptr_type.count('*') == 1:
+                # The VM steps pointers by one cell, which is right only for int and pointer targets.
+                raise SemanticError(f"Semantic Error at line {node.line}: Pointer arithmetic on '{ptr_type}' is not supported.")
+            if not (left_ptr and right_ptr) and (node.op == '+' or left_ptr):
+                return ptr_type  # pointer +/- int
+        return 'INT'  # pointer - pointer, comparisons, logic and int arithmetic
 
     def visit_UnaryOp(self, node: UnaryOp):
         right_type = self.analyze(node.right)
+        if node.op == '!':
+            return 'INT'
         if not right_type: return None
         if node.op == '&':
             return right_type + '*'
         elif node.op == '*':
-            if not right_type.endswith('*'):
-                pass # Allow structurally casting natively currently unconditionally implicitly
-            return right_type[:-1] if right_type.endswith('*') else 'INT'
+            node.type_info = right_type[:-1] if right_type.endswith('*') else 'INT'  # the IR treats a struct differently
+            return node.type_info
         return right_type
 
     def visit_ArrayAccess(self, node: ArrayAccess):
@@ -204,10 +239,13 @@ class SemanticAnalyzer:
         idx_type = self.analyze(node.index_node)
         if idx_type != 'INT': raise SemanticError(f"Array index must be INT.")
         if not arr_type: return 'INT'
-        
-        if arr_type.endswith('*'): return arr_type[:-1]
-        elif '[' in arr_type: return arr_type.split('[')[0]
-        return 'INT'
+
+        if arr_type.endswith('*'): elem_type = arr_type[:-1]
+        elif '[' in arr_type: elem_type = arr_type.split('[')[0]
+        else: return 'INT'
+        if elem_type.startswith("STRUCT ") and not elem_type.endswith('*'):
+            raise SemanticError(f"Semantic Error at line {node.line}: Arrays of structs are not supported.")
+        return elem_type
         
     def visit_StructAccess(self, node: StructAccess):
         obj_type = self.analyze(node.object_node)
@@ -217,6 +255,10 @@ class SemanticAnalyzer:
         if s_name not in self.structs:
             raise SemanticError(f"Semantic Error at line {node.line}: Unknown struct '{s_name}'.")
             
+        if node.is_pointer != (obj_type.count('*') == 1):  # gcc rejects both mix-ups
+            want = "'->' needs a pointer to a struct (use '.')" if node.is_pointer else "'.' needs a struct (use '->' on a pointer)"
+            raise SemanticError(f"Semantic Error at line {node.line}: {want}.")
+
         if node.field_name not in self.structs[s_name]['fields']:
             raise SemanticError(f"Semantic Error at line {node.line}: Unknown field '{node.field_name}' in struct '{s_name}'.")
             
@@ -225,8 +267,8 @@ class SemanticAnalyzer:
         return field_info['type']
 
     def visit_Literal(self, node: Literal):
-        if str(node.value).startswith('"'):
-            return 'STRING'
+        if is_string(node):  # printf's format never gets here (visit_FunctionCall); Mini C has no char*
+            raise SemanticError(f"Semantic Error at line {node.line}: String literals are only supported as printf's format string.")
         return 'INT'
         
     def visit_Identifier(self, node: Identifier):

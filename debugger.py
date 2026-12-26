@@ -1,4 +1,5 @@
 import cmd
+import signal
 from lexer import Lexer
 from mini_parser import Parser
 from semantic import SemanticAnalyzer
@@ -15,7 +16,27 @@ class DebuggerCLI(cmd.Cmd):
     def __init__(self, vm: VirtualMachine):
         super().__init__()
         self.vm = vm
-        self.breakpoints = set()
+        self.breakpoints = vm.breakpoints  # the VM's own set, so continue_execution sees them
+        self.printed = 0  # how many vm.stdout entries have been shown
+
+    def _flush_stdout(self):
+        """Show program output produced since the last command."""
+        new = self.vm.stdout[self.printed:]
+        if new:
+            print("".join(new), end="" if "".join(new).endswith("\n") else "\n")
+        self.printed = len(self.vm.stdout)
+
+    def _continue(self) -> str:
+        """vm.continue_execution, with Ctrl-C pausing the program between two instructions instead of
+        ending the debugger (a KeyboardInterrupt could land mid-instruction and corrupt the VM)."""
+        try:
+            previous = signal.signal(signal.SIGINT, lambda *_: setattr(self.vm, "pause_requested", True))
+        except ValueError:  # not the main thread, which is the only one Ctrl-C reaches
+            return self.vm.continue_execution()
+        try:
+            return self.vm.continue_execution()
+        finally:
+            signal.signal(signal.SIGINT, previous)
 
     def _print_focus(self):
         """Displays the immediate execution context, stack, and active pointer."""
@@ -59,29 +80,21 @@ class DebuggerCLI(cmd.Cmd):
             print("Execution already finished. Cannot continue.")
             return
 
-        # Advance exactly 1 step if sitting cleanly ON a breakpoint to avoid sticking
-        if self.vm.ip in self.breakpoints:
-            try:
-                self.vm.step()
-            except VMError as e:
-                print(f"VM Runtime Dump: {e}")
-                return
+        try:
+            status = self._continue()
+        except VMError as e:
+            self._flush_stdout()
+            print(f"\nVM Runtime Dump: {e}")
+            self._print_focus()
+            return
 
-        # Free execution loop
-        while self.vm.ip < len(self.vm.instructions):
-            if self.vm.ip in self.breakpoints:
-                print(f"\n*** Breakpoint Hit natively at instruction [{self.vm.ip}] ***")
-                self._print_focus()
-                return
-            
-            try:
-                self.vm.step()
-            except VMError as e:
-                print(f"\nVM Runtime Dump: {e}")
-                self._print_focus()
-                return
-                
-        print("\n*** Execution Reached EOF (Completed cleanly) ***")
+        self._flush_stdout()
+        if status == "BREAKPOINT":
+            print(f"\n*** Breakpoint Hit natively at instruction [{self.vm.ip}] ***")
+        elif status == "PAUSED":
+            print(f"\n*** Interrupted (Ctrl-C) at instruction [{self.vm.ip}]; 'continue' resumes ***")
+        else:
+            print("\n*** Execution Reached EOF (Completed cleanly) ***")
         self._print_focus()
 
     def do_step(self, arg):
@@ -92,8 +105,10 @@ class DebuggerCLI(cmd.Cmd):
             
         try:
             self.vm.step()
+            self._flush_stdout()
             self._print_focus()
         except VMError as e:
+            self._flush_stdout()
             print(f"VM Runtime Dump: {e}")
 
     def do_print(self, arg):
@@ -121,6 +136,11 @@ class DebuggerCLI(cmd.Cmd):
         """exit: Alias for quit."""
         return self.do_quit(arg)
 
+    def do_EOF(self, arg):
+        """EOF (Ctrl-D, or Ctrl-Z then Enter on Windows): Exit, as quit does."""
+        print()
+        return self.do_quit(arg)
+
 
 def main():
     example_code = "int a = 5; int b = a + 2 * 3;"
@@ -138,7 +158,7 @@ def main():
     generator = IRGenerator()
     instructions = generator.generate(ast)
     
-    vm = VirtualMachine(instructions)
+    vm = VirtualMachine(instructions, max_steps=None)  # no step limit locally: Ctrl-C pauses a long run
     debugger = DebuggerCLI(vm)
     
     # Automatically show list before starting shell

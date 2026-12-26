@@ -8,7 +8,8 @@ Future Extensibility Hooks:
 - Dead Code Elimination (trimming un-reachably pathed branch ASTs post 'return').
 """
 
-from ast_nodes import Program, VarDeclaration, Assignment, BinaryOp, Literal, Identifier, ASTNode
+from ast_nodes import BinaryOp, Literal, Identifier, ASTNode
+from virtual_machine import c_div, wrap32
 
 class ConstantFolder:
     """AST Traverse pass mathematically trimming pre-computable literals prior to IR scaling."""
@@ -18,21 +19,16 @@ class ConstantFolder:
         return visitor(node)
 
     def generic_visit(self, node: ASTNode):
-        # We bounce natively back unsupported nested classes unchanged smoothly
+        """Fold inside every child node (function bodies, blocks, loops, calls, ...)."""
+        for name, value in vars(node).items():
+            if isinstance(value, ASTNode):
+                setattr(node, name, self.optimize(value))
+            elif isinstance(value, list):
+                setattr(node, name, [self.optimize(v) if isinstance(v, ASTNode) else v for v in value])
         return node
 
-    def visit_Program(self, node: Program):
-        node.statements = [self.optimize(stmt) for stmt in node.statements]
-        return node
-
-    def visit_VarDeclaration(self, node: VarDeclaration):
-        if node.value:
-            node.value = self.optimize(node.value)
-        return node
-
-    def visit_Assignment(self, node: Assignment):
-        node.value = self.optimize(node.value)
-        return node
+    # Only a BinaryOp folds into a Literal, and a BinaryOp is never an lvalue, so generic_visit
+    # can fold inside assignment targets (`a[1 + 1] = 5`) and array sizes without breaking them.
 
     def visit_BinaryOp(self, node: BinaryOp):
         node.left = self.optimize(node.left)
@@ -40,16 +36,16 @@ class ConstantFolder:
 
         # Trims explicitly static integer logic loops saving runtime calculation parameters
         if isinstance(node.left, Literal) and isinstance(node.right, Literal):
-            left_val = int(node.left.value)
-            right_val = int(node.right.value)
-
             try:
-                if node.op == '+': return Literal(str(left_val + right_val), line=node.line)
-                elif node.op == '-': return Literal(str(left_val - right_val), line=node.line)
-                elif node.op == '*': return Literal(str(left_val * right_val), line=node.line)
+                # Wrapped as LOAD_CONST wraps them, so folding never changes the result (2147483648 / 2).
+                left_val = wrap32(int(node.left.value))
+                right_val = wrap32(int(node.right.value))
+                if node.op == '+': return Literal(str(wrap32(left_val + right_val)), line=node.line)
+                elif node.op == '-': return Literal(str(wrap32(left_val - right_val)), line=node.line)
+                elif node.op == '*': return Literal(str(wrap32(left_val * right_val)), line=node.line)
                 elif node.op == '/':
                     if right_val != 0:
-                        return Literal(str(left_val // right_val), line=node.line)
+                        return Literal(str(c_div(left_val, right_val)), line=node.line)
             except Exception:
                 pass # Bypass failures allowing runtime handling cleanly
 

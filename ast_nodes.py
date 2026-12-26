@@ -196,11 +196,12 @@ class FunctionCall(ASTNode):
 # === Core Binary and Endpoint Math Types ===
 
 class BinaryOp(ASTNode):
-    def __init__(self, left: ASTNode, op: str, right: ASTNode, line: int):
+    def __init__(self, left: ASTNode, op: str, right: ASTNode, line: int, col: Optional[int] = None):
         super().__init__(line)
         self.left = left
         self.op = op
         self.right = right
+        self.col = col  # column of the operator token, so a check can find this exact `/`
 
     def get_tree_lines(self):
         return format_tree(f"BinaryOp({self.op})", [("Left", self.left), ("Right", self.right)])
