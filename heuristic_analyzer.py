@@ -150,7 +150,14 @@ class HeuristicAnalyzer:
 
     def visit_Program(self, node: Program):
         decls = [s for s in node.statements if isinstance(s, VarDeclaration)]
-        written = {target_name(n.target) for n in walk(node) if isinstance(n, (Assignment, UpdateExpression))}
+        written = set()
+        for s in node.statements:
+            w = {target_name(n.target) for n in walk(s) if isinstance(n, (Assignment, UpdateExpression))}
+            if isinstance(s, FunctionDeclaration):
+                # ponytail: a function that declares the name anywhere is taken to write only its own
+                # variable, so `{ int z; } z = 1;` in one function is missed; per-scope names would fix it
+                w -= {name for _, name in s.params} | {n.var_name for n in walk(s) if isinstance(n, VarDeclaration)}
+            written |= w
         self.const_zero = {s.var_name: s.line for s in decls
                            if isinstance(s.value, Literal) and s.value.value == '0'
                            and s.var_name not in written | self.address_taken}

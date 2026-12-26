@@ -63,6 +63,15 @@ class TestDivisionRule(unittest.TestCase):
         self.assertIn("'z' still holds the 0 assigned on line 1", msg)  # was forgotten on entering main
         self.assertEqual(output(fixed), "10")
 
+    def test_a_write_to_a_local_of_the_same_name_does_not_change_the_global(self):
+        for f in ("int f() { int z; z = 3; return z; }", "int f(int z) { z = 3; return z; }",
+                  "int f() { if (1) { int z = 1; z++; } return 0; }"):
+            call = "f(1)" if "int z)" in f else "f()"
+            src = f"int z = 0;\n{f}\nint main() {{\n    {call};\n    printf(\"%d\", 10 / z);\n    return 0;\n}}"
+            msg, fixed = check(src)
+            self.assertIn("on line 5: 'z' still holds the 0 assigned on line 1", msg, f)
+            self.assertEqual(output(fixed), "10")
+
     def test_global_zero_that_is_changed_or_shadowed_is_not_assumed(self):
         for src in ("int z = 0; int set() { z = 5; return 0; } int main() { set(); return 10 / z; }",
                     "int z = 0; int f(int z) { return 10 / z; } int main() { return f(2); }",
