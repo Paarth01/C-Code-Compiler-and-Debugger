@@ -207,9 +207,11 @@ class VirtualMachine:
             
         elif opcode == "MALLOC":
             size = self.stack.pop()
-            addr = self.heap_addr
-            self.heap_addr += size
-            self.stack.append(addr)
+            if size < 0:  # NULL, as C's malloc gives for an impossible size; never move the heap back
+                self.stack.append(0)
+            else:
+                self.stack.append(self.heap_addr)
+                self.heap_addr += size
             
         elif opcode == "FREE":
             addr = self.stack.pop()

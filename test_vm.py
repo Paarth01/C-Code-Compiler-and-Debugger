@@ -92,6 +92,11 @@ class TestStackAndHeap(unittest.TestCase):
         deep = "int down(int n) { if (n == 0) return 0; return down(n - 1) + 1; } int main() { printf(\"%d\", down(20000)); return 0; }"
         self.assertEqual("".join(execute(deep).stdout), "20000")
 
+    def test_malloc_of_a_negative_size_is_null(self):
+        # It moved the heap pointer back, so the next malloc'd block overwrote main's x.
+        src = "int main() { int x = 5; int *p = malloc(0 - 99999000); int *q = malloc(1); *q = 77; printf(\"%d %d\", x, p == 0); return 0; }"
+        self.assertEqual("".join(execute(src).stdout), "5 1")  # gcc
+
     def test_a_global_array_of_a_million_ints(self):
         # Globals share the region below the heap, which started at 1,000,000: this was a "stack overflow".
         src = "int a[1000000]; int main() { a[999999] = 7; printf(\"%d\", a[999999]); return 0; }"
