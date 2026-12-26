@@ -52,6 +52,23 @@ class TestDivisionRule(unittest.TestCase):
         src = "int f() { int d = 0; return d; } int g(int d) { return 10 / d; } int main() { return g(2); }"
         self.assertEqual(check(src)[0], NO_ISSUES)
 
+    def test_zero_set_inside_a_function_does_not_leak_into_later_top_level_code(self):
+        for body in ("g = 0;", "int g = 0;"):
+            src = f"int g = 4;\nint f() {{\n    {body}\n    return 0;\n}}\nprintf(\"%d\", 100 / g);"
+            self.assertEqual(check(src)[0], NO_ISSUES)  # f never runs, so g is 4 here
+
+    def test_global_zero_that_nothing_changes_is_zero_in_every_function(self):
+        src = "int z = 0;\nint f() { return 1; }\nint main() {\n    f();\n    printf(\"%d\", 10 / z);\n    return 0;\n}"
+        msg, fixed = check(src)
+        self.assertIn("'z' still holds the 0 assigned on line 1", msg)  # was forgotten on entering main
+        self.assertEqual(output(fixed), "10")
+
+    def test_global_zero_that_is_changed_or_shadowed_is_not_assumed(self):
+        for src in ("int z = 0; int set() { z = 5; return 0; } int main() { set(); return 10 / z; }",
+                    "int z = 0; int f(int z) { return 10 / z; } int main() { return f(2); }",
+                    "int z = 0; int main() { int z = 2; return 10 / z; }"):
+            self.assertEqual(check(src)[0], NO_ISSUES)
+
     def test_incremented_variable_is_no_longer_zero(self):
         self.assertEqual(check("int main() { int d = 0; d++; return 10 / d; }")[0], NO_ISSUES)
 

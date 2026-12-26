@@ -54,7 +54,8 @@ class HeuristicAnalyzer:
         self.issue_found = False
         self.known_zero = {}       # variable -> line of the `x = 0` that is still in effect
         self.address_taken = set() # variables that may change through a pointer
-        self.globals = set()
+        self.globals = set()       # globals a call may change
+        self.const_zero = {}       # global -> line of its `= 0`, for globals nothing ever changes
 
     def analyze(self):
         try:
@@ -105,12 +106,22 @@ class HeuristicAnalyzer:
                 self.visit(child)
 
     def visit_Program(self, node: Program):
-        self.globals = {s.var_name for s in node.statements if isinstance(s, VarDeclaration)}
+        decls = [s for s in node.statements if isinstance(s, VarDeclaration)]
+        written = {target_name(n.target) for n in walk(node) if isinstance(n, (Assignment, UpdateExpression))}
+        self.const_zero = {s.var_name: s.line for s in decls
+                           if isinstance(s.value, Literal) and s.value.value == '0'
+                           and s.var_name not in written | self.address_taken}
+        self.globals = {s.var_name for s in decls} - set(self.const_zero)
         self.generic_visit(node)
 
     def visit_FunctionDeclaration(self, node: FunctionDeclaration):
-        self.known_zero = {}  # values from other functions (or globals set elsewhere) don't carry over
+        # Defining a function runs nothing: check its body on its own state, then restore ours.
+        # Inside, only the never-changed zero globals are known (unless a parameter shadows them).
+        saved = self.known_zero
+        params = {name for _, name in node.params}
+        self.known_zero = {g: line for g, line in self.const_zero.items() if g not in params}
         self.visit(node.body)
+        self.known_zero = saved
 
     def _set(self, name, value, line):
         if name is None:
