@@ -8,6 +8,7 @@ import threading
 import unittest
 
 from debugger import DebuggerCLI
+from exceptions import VMError
 from ir_generator import IRGenerator
 from lexer import Lexer
 from mini_parser import Parser
@@ -188,6 +189,20 @@ class TestForUpdate(unittest.TestCase):
     def test_assignment_through_a_pointer_in_for_update(self):
         src = "int main() { int i = 0; int *p = &i; for (; i < 3; *p = *p + 1) { } printf(\"%d\", i); return 0; }"
         self.assertEqual(output(src), "3")
+
+
+class TestStepLimit(unittest.TestCase):
+    """An infinite loop used to hang /run, the debugger and the CLI forever."""
+
+    def test_vm_raises_after_max_steps(self):
+        vm = VirtualMachine(build("int main() { while (1) { } return 0; }"), max_steps=1000)
+        with self.assertRaises(VMError):
+            vm.execute()
+        self.assertEqual(vm.steps, 1001)
+
+    def test_debugger_run_reports_the_limit(self):
+        _, out = debug("int main() { int i = 0; while (1) { i = i + 1; } return 0; }", "run", timeout=30)
+        self.assertIn("stopped after 1000000 steps", out)
 
 
 if __name__ == "__main__":

@@ -16,8 +16,11 @@ class CallFrame:
 
 class VirtualMachine:
     """Turing-Complete Execution Framework with Branching and Functional Matrixing."""
-    def __init__(self, instructions: List[Instruction]):
+    def __init__(self, instructions: List[Instruction], max_steps: int = 1_000_000, trace_limit: int = 10_000):
         self.instructions = instructions
+        self.max_steps = max_steps      # bounds every run, so an infinite loop ends in a VMError
+        self.trace_limit = trace_limit  # trace entries kept (each copies memory); 0 = no trace
+        self.steps = 0
         self.ip = 0                 
         self.stack = []             
         
@@ -97,16 +100,20 @@ class VirtualMachine:
         opcode = inst.opcode
         operand = inst.operand
         line = inst.line
-        
-        active_memory = self.current_memory
-        self.trace_logs.append({
-            "ip": self.ip,
-            "opcode": opcode,
-            "operand": operand if operand is not None else "",
-            "stack": list(self.stack),
-            "memory": active_memory,
-            "physical_memory": dict(self.memory)
-        })
+
+        self.steps += 1
+        if self.steps > self.max_steps:
+            raise VMError(f"Runtime Error at line {line}: stopped after {self.max_steps} steps (infinite loop?).")
+
+        if len(self.trace_logs) < self.trace_limit:
+            self.trace_logs.append({
+                "ip": self.ip,
+                "opcode": opcode,
+                "operand": operand if operand is not None else "",
+                "stack": list(self.stack),
+                "memory": self.current_memory,
+                "physical_memory": dict(self.memory)
+            })
 
         if opcode == "HALT":
             self.ip = len(self.instructions)  # past the end, so every "ip >= len" check sees a finished program
@@ -272,10 +279,11 @@ class VirtualMachine:
         self.ip += 1
         return True
 
-    def execute(self):
+    def execute(self, show_trace: bool = False):
         while self.step():
             pass
-        self.print_trace()
+        if show_trace:
+            self.print_trace()
 
     def continue_execution(self) -> str:
         """
