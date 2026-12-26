@@ -188,5 +188,23 @@ class TestStringLiterals(unittest.TestCase):
             build('int main() { int x; x = "12"; return 0; }')
 
 
+class TestIntegerLiterals(unittest.TestCase):
+    """A leading 0 was ignored (010 was 10; gcc: 8), and a literal longer than Python's
+    int() digit limit reached the VM, which then pushed it as a string."""
+
+    def test_octal_constants(self):
+        self.assertEqual(output('int main() { printf("%d %d %d %d", 010, 010 + 1, 0777, 00); return 0; }'), "8 9 511 0")
+
+    def test_out_of_range_constants_wrap(self):
+        self.assertEqual(output('int main() { int a = 4294967297; int b = 040000000001; printf("%d %d", a, b); return 0; }'), "1 1")
+
+    def test_bad_constants_are_lexer_errors(self):
+        from exceptions import LexerError
+        for lit in ("08", "0129", "1" * 5000, "\u00b2"):
+            with self.subTest(lit=lit[:8]):
+                with self.assertRaises(LexerError):
+                    build('int main() { printf("%d", ' + lit + '); return 0; }')
+
+
 if __name__ == "__main__":
     unittest.main()
