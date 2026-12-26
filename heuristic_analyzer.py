@@ -277,9 +277,14 @@ class HeuristicAnalyzer:
         can_exit = (any(isinstance(n, ReturnStatement) for n in nodes)
                     or any(isinstance(n, BreakStatement) for n in own))
         calls = any(isinstance(n, FunctionCall) and n.name != 'printf' for n in nodes)
-        # memory read through *p, a[i], s.f or p->f can be changed through another name for it
-        indirect = any(isinstance(n, (ArrayAccess, StructAccess)) or (isinstance(n, UnaryOp) and n.op == '*')
-                       for n in walk(loop.condition))
+        # memory read through *p, a[i], s.f or p->f can be changed through another name for it, but
+        # only by a write to memory: through *q, q[i], q.f, q->f, or to a variable whose address is taken
+        reads_memory = any(isinstance(n, (ArrayAccess, StructAccess)) or (isinstance(n, UnaryOp) and n.op == '*')
+                           for n in walk(loop.condition))
+        writes_memory = any(isinstance(n, (Assignment, UpdateExpression)) and
+                            (not isinstance(n.target, Identifier) or n.target.name in self.address_taken)
+                            for n in nodes)
+        indirect = reads_memory and writes_memory
         if not cond_vars or cond_vars & (changed | self.address_taken) or can_exit or calls or indirect:
             return False
 

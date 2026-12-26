@@ -181,6 +181,17 @@ class TestLoopRule(unittest.TestCase):
             self.assertEqual(check(src)[0], NO_ISSUES)
             self.assertEqual(output(src), "3")
 
+    def test_condition_read_through_memory_is_checked_when_the_loop_writes_no_memory(self):
+        for cond in ("a[0] < 3", "*p < 3", "s.v < 3"):
+            src = ("struct S { int v; };\nint main() {\n    int a[2];\n    int *p = a;\n    struct S s;\n"
+                   f"    a[0] = 0;\n    s.v = 0;\n    while ({cond}) {{\n        printf(\"x\");\n    }}\n    return 0;\n}}")
+            self.assertIn("Possible infinite loop on line 8", check(src)[0], cond)  # was skipped as "indirect"
+
+    def test_write_to_a_variable_whose_address_is_taken_counts_for_a_condition_read_through_memory(self):
+        src = "int main() { int x = 0; int *p = &x; while (*p < 3) { x++; } printf(\"%d\", x); return 0; }"
+        self.assertEqual(check(src)[0], NO_ISSUES)
+        self.assertEqual(output(src), "3")
+
     def test_pointer_compared_directly_is_still_checked(self):
         src = "int main() { int *p = malloc(4); while (p != 0) { printf(\"x\"); } return 0; }"
         self.assertIn("Possible infinite loop", check(src)[0])  # only `&p` could change p
