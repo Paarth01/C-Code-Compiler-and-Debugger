@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import Editor from '@monaco-editor/react';
 import { Play, Bug, StepForward, FastForward, Square, Terminal, Trash2, Cpu, Wand2 } from 'lucide-react';
 
-const API_BASE = "http://127.0.0.1:8000";
+const API_BASE = import.meta.env.VITE_API_BASE ?? "http://127.0.0.1:8000";
 
 const DEFAULT_CODE = `int limit = 5 + 3;
 int count = 0;
@@ -161,6 +161,10 @@ function App() {
           }
           
           if (msg.status === "HALTED") {
+              // Show the final state (and the program's output) before closing the session.
+              setMemory(msg.memory || {});
+              setStack(msg.stack || []);
+              setStdout(msg.stdout || []);
               handleStop();
               addLog("Execution Reached EOF smoothly.", 'success');
               return;
@@ -197,10 +201,6 @@ function App() {
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
     addLog("Continuing execution to next break...", 'info');
     wsRef.current.send(JSON.stringify({ action: "continue" }));
-  };
-
-  const fetchState = () => {
-      addLog("State is kept perfectly synced automatically over WebSocket bounds.", 'success');
   };
 
   const handleStop = () => {
@@ -306,9 +306,6 @@ function App() {
               <button className="btn-secondary" style={{borderColor: '#ef4444', color: '#ef4444'}} onClick={handleStop}>
                 <Square size={16} /> Stop
               </button>
-              <button className="btn-secondary" onClick={fetchState}>
-                Sync State
-              </button>
             </>
           )}
         </div>
@@ -380,9 +377,8 @@ function App() {
               {stdout.length === 0 ? (
                  <div style={{ opacity: 0.5, fontStyle: 'italic' }}>Program output will appear here...</div>
               ) : (
-                 stdout.map((line, idx) => (
-                   <div key={idx} style={{ whiteSpace: 'pre-wrap' }}>{line}</div>
-                 ))
+                 // One entry per printf call; join them so output reads as it would in a terminal.
+                 <div style={{ whiteSpace: 'pre-wrap' }}>{stdout.join("")}</div>
               )}
             </div>
           </div>
@@ -407,14 +403,14 @@ function App() {
           </div>
 
           <div className="glass-panel state-panel">
-            <div className="panel-header">Function Call Stack</div>
+            <div className="panel-header">Operand Stack</div>
             <div className="data-list">
                {stack.length === 0 ? (
-                <div className="empty-state">Call stack explicit empty.</div>
+                <div className="empty-state">Operand stack is empty.</div>
               ) : (
                 stack.map((val, idx) => (
                   <div key={idx} className="data-row">
-                    <span className="val-key">Frame {idx}</span>
+                    <span className="val-key">[{idx}]</span>
                     <span className="val-value">{val}</span>
                   </div>
                 ))

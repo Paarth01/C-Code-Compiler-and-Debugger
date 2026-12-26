@@ -1,16 +1,18 @@
-# React + Vite
+# Mini C IDE (front end)
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+React, Vite and Monaco front end for the compiler API in the repository root. The [main README](../README.md) covers the compiler itself.
 
-Currently, two official plugins are available:
+```bash
+# from the repository root, in one terminal
+uvicorn api:app --reload        # API on http://127.0.0.1:8000
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+# from frontend/, in another
+npm ci
+npm run dev                     # http://localhost:5173
+```
 
-## React Compiler
+- **Compile / Run** call `POST /compile` and `POST /run`.
+- **Debug** starts a session and steps, continues and syncs breakpoints over a WebSocket.
+- **Check Code** calls `POST /debug/check`, two rule-based checks in [`heuristic_analyzer.py`](../heuristic_analyzer.py) (not AI).
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+The front end calls `http://127.0.0.1:8000` unless `VITE_API_BASE` is set. The API only accepts browser requests from the origins in `MINIC_CORS_ORIGINS` (default: `http://localhost:5173,http://127.0.0.1:5173`).
