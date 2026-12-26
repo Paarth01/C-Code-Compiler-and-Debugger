@@ -232,10 +232,12 @@ class HeuristicAnalyzer:
             return None, None
         up = cond.op in ('<', '<=')
         if isinstance(cond.left, Identifier):
-            var, sign = cond.left.name, '+' if up else '-'
+            var, sign, other = cond.left.name, '+' if up else '-', cond.right
         elif isinstance(cond.right, Identifier):
-            var, sign = cond.right.name, '-' if up else '+'
+            var, sign, other = cond.right.name, '-' if up else '+', cond.left
         else:
+            return None, None
+        if var in names(other):  # `x <= x`: changing x moves both sides
             return None, None
         if not (isinstance(body, Block) and body.statements) or isinstance(body.statements[-1], COMPOUND):
             return None, None
