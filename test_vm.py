@@ -14,7 +14,7 @@ from cli import MiniC_CLI
 from debugger import DebuggerCLI
 from exceptions import VMError
 from test_programs import build, debug
-from virtual_machine import VirtualMachine
+from virtual_machine import STACK_BASE, VirtualMachine
 
 
 def execute(source: str) -> VirtualMachine:
@@ -58,6 +58,25 @@ class TestStackAndHeap(unittest.TestCase):
         vm = VirtualMachine(build(src))
         vm.execute()
         self.assertLess(vm.next_stack_addr, 1100)  # each call used to leak 11 cells
+
+    def test_a_loop_body_declaration_reuses_its_cells(self):
+        # Every pass took new cells until main returned, so this hit "stack overflow" after 999 passes.
+        src = """
+        int main() {
+            int s = 0; int i; int n;
+            for (i = 0; i < 2000; i++) { int buf[1000]; buf[0] = i; s = s + buf[0]; if (i == 3) continue; }
+            i = 0;
+            while (i < 3000) { int t = 1; for (int j = 0; j < 1; j++) { int u = j; } s = s + t; i++; if (i == 2999) break; }
+            for (n = 1; n < 4; n++) { int a[n]; int b = 100; a[n - 1] = n; s = s + b + a[n - 1]; }
+            printf("%d", s);
+            return 0;
+        }
+        """
+        vm, peak = VirtualMachine(build(src)), 0
+        while vm.step():
+            peak = max(peak, vm.next_stack_addr)
+        self.assertEqual("".join(vm.stdout), "2002305")  # gcc; a grown array (a[n]) gets new cells, so b keeps 100
+        self.assertLess(peak, STACK_BASE + 1100)
 
     def test_stack_overflow_is_an_error_not_corruption(self):
         vm = VirtualMachine(build("int main() { int a[1000000]; return 0; }"))  # stack starts at 1000, heap at 1,000,000

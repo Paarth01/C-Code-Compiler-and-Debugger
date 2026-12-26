@@ -23,6 +23,7 @@ class CallFrame:
         self.return_ip = return_ip
         self.stack_addr = stack_addr  # next free cell at the call; RET frees the callee's cells
         self.env = {} # Local variables mapping name -> virtual address
+        self.sizes = {}  # name -> cells ALLOC_VAR gave it, so the same declaration can reuse them
 
 class VirtualMachine:
     """Turing-Complete Execution Framework with Branching and Functional Matrixing."""
@@ -34,7 +35,8 @@ class VirtualMachine:
         self.ip = 0                 
         self.stack = []             
         
-        self.global_env = {}            
+        self.global_env = {}
+        self.global_sizes = {}  # as CallFrame.sizes, for top-level declarations
         self.call_stack: List[CallFrame] = []
         
         self.memory = {}
@@ -146,11 +148,19 @@ class VirtualMachine:
         elif opcode == "ALLOC_VAR":
             if not self.stack:
                  raise VMError(f"Runtime Error at line {line}: missing size for ALLOC_VAR")
-            size = self.stack.pop()
-            addr = self.next_stack_addr
-            if addr + int(size) > HEAP_BASE:
-                raise VMError(f"Runtime Error at line {line}: stack overflow (variables would run into the heap at {HEAP_BASE}).")
-            self.next_stack_addr += int(size)
+            size = int(self.stack.pop())
+            frame = self.call_stack[-1] if self.call_stack else None
+            env, sizes = (frame.env, frame.sizes) if frame else (self.global_env, self.global_sizes)
+            if operand in env and sizes.get(operand, 0) >= size:
+                # The same declaration again (the next pass of a loop body). As in C, the block's
+                # object reuses its storage; a shadowing declaration has its own name (x#2).
+                addr = env[operand]
+            else:
+                addr = self.next_stack_addr
+                if addr + size > HEAP_BASE:
+                    raise VMError(f"Runtime Error at line {line}: stack overflow (variables would run into the heap at {HEAP_BASE}).")
+                self.next_stack_addr += size
+                sizes[operand] = size
             self.stack.append(addr)
             
         elif opcode == "BIND_VAR":

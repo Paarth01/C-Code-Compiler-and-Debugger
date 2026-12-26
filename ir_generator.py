@@ -204,7 +204,7 @@ class IRGenerator:
         for p_type, p_name in reversed(node.params):
             name = self.declare(p_name)
             self.emit("LOAD_CONST", 1, node.line)
-            self.emit("ALLOC_VAR", line=node.line)
+            self.emit("ALLOC_VAR", name, node.line)
             self.emit("BIND_VAR", name, node.line)
             self.emit("STORE", name, node.line)
 
@@ -253,13 +253,11 @@ class IRGenerator:
     def visit_VarDeclaration(self, node: VarDeclaration):
         if getattr(node, 'array_size_expr', None):
             self._visit(node.array_size_expr)
-            self.emit("ALLOC_VAR", line=node.line)
         else:
-            alloc_size = getattr(node, 'alloc_size', 1)
-            self.emit("LOAD_CONST", alloc_size, node.line)
-            self.emit("ALLOC_VAR", line=node.line)
+            self.emit("LOAD_CONST", getattr(node, 'alloc_size', 1), node.line)
 
         name = self.declare(node.var_name)  # in scope from here on, including its own initialiser
+        self.emit("ALLOC_VAR", name, node.line)  # named, so a loop body's declaration reuses its cells
         self.emit("BIND_VAR", name, node.line)
 
         if node.value:
