@@ -69,5 +69,23 @@ class TestBlockScope(unittest.TestCase):
         self.assertEqual(names, {"g", "y", "z", "x", "x#2"})
 
 
+class TestForInitScope(unittest.TestCase):
+    """`for (int i ...)` declared i in the enclosing scope: a second such loop was a
+    'Duplicate declaration' error."""
+
+    def test_two_loops_declare_the_same_counter(self):
+        src = "int main() { int s = 0; for (int i = 0; i < 3; i++) s = s + i; for (int i = 0; i < 4; i++) s = s + i; printf(\"%d\", s); return 0; }"
+        self.assertEqual(output(src), "9")
+
+    def test_loop_counter_hides_an_outer_variable_only_inside_the_loop(self):
+        src = "int main() { int i = 10; int s = 0; for (int i = 0; i < 3; i++) { s = s + i; } printf(\"%d %d\", i, s); return 0; }"
+        self.assertEqual(output(src), "10 3")
+
+    def test_loop_counter_is_not_visible_after_the_loop(self):
+        from exceptions import SemanticError
+        with self.assertRaises(SemanticError):
+            build("int main() { for (int i = 0; i < 3; i++) { } return i; }")
+
+
 if __name__ == "__main__":
     unittest.main()

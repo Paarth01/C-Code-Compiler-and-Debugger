@@ -78,6 +78,8 @@ class SemanticAnalyzer:
         self.analyze(node.body)
 
     def visit_ForStatement(self, node: ForStatement):
+        previous_scope = self.current_scope
+        self.current_scope = SymbolTable(enclosing=previous_scope)  # `for (int i ...)`: i ends with the loop
         if node.init:
             self.analyze(node.init)
         if node.condition:
@@ -85,6 +87,7 @@ class SemanticAnalyzer:
         if node.update:
             self.analyze(node.update)
         self.analyze(node.body)
+        self.current_scope = previous_scope
 
     def visit_BreakStatement(self, node: BreakStatement):
         pass
