@@ -83,6 +83,15 @@ class TestStackAndHeap(unittest.TestCase):
         with self.assertRaisesRegex(VMError, "stack overflow"):
             vm.execute()
 
+    def test_runaway_recursion_ends_in_stack_overflow(self):
+        # Frames without locals never reached the cell limit: the CLI (no step limit) grew without bound.
+        vm = VirtualMachine(build("int f() { return f(); } int main() { return f(); }"), max_steps=300_000, trace_limit=0)
+        with self.assertRaisesRegex(VMError, r"line 1: stack overflow: more than 100000 nested calls"):
+            vm.execute()
+        self.assertEqual(len(vm.call_stack), 100_000)
+        deep = "int down(int n) { if (n == 0) return 0; return down(n - 1) + 1; } int main() { printf(\"%d\", down(20000)); return 0; }"
+        self.assertEqual("".join(execute(deep).stdout), "20000")
+
     def test_a_global_array_of_a_million_ints(self):
         # Globals share the region below the heap, which started at 1,000,000: this was a "stack overflow".
         src = "int a[1000000]; int main() { a[999999] = 7; printf(\"%d\", a[999999]); return 0; }"

@@ -15,6 +15,7 @@ def c_div(left: int, right: int) -> int:
 
 STACK_BASE = 1000        # variables and frames get cells from here up...
 HEAP_BASE = 100_000_000  # ...and never reach malloc's cells, which start here (memory is sparse, so room is free)
+MAX_CALL_DEPTH = 100_000  # a frame costs Python memory even with no locals, so runaway recursion must end
 
 
 class CallFrame:
@@ -275,6 +276,8 @@ class VirtualMachine:
 
         # --- Functional Hardware Routing ---
         elif opcode == "CALL":
+            if len(self.call_stack) >= MAX_CALL_DEPTH:
+                raise VMError(f"Runtime Error at line {line}: stack overflow: more than {MAX_CALL_DEPTH} nested calls.")
             self.call_stack.append(CallFrame(return_ip=self.ip + 1, stack_addr=self.next_stack_addr))
             self.ip = int(operand)
             return True
