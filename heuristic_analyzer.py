@@ -75,10 +75,6 @@ def always_leaves(node):
     return False
 
 
-def written(node):
-    return {target_name(n.target) for n in walk(node) if isinstance(n, (Assignment, UpdateExpression))}
-
-
 def global_writes(node, local):
     """Names node assigns or ++/--es while they still mean the global. local: the names the
     enclosing scopes have declared so far (a scope's own set grows as its declarations run)."""
@@ -258,24 +254,23 @@ class HeuristicAnalyzer:
     def visit_IfStatement(self, node: IfStatement):
         cond = node.condition
         self.visit(cond)
-        before = dict(self.known_zero)
-        self._visit_guarded(nonzero_when(cond, True), node.then_branch)
-        after_then, self.known_zero = self.known_zero, dict(before)
-        self._visit_guarded(nonzero_when(cond, False), node.else_branch)
-        then_leaves, else_leaves = always_leaves(node.then_branch), always_leaves(node.else_branch)
-        if then_leaves and not else_leaves:
-            pass  # only the else path reaches the code after the if: keep its state
-        elif else_leaves and not then_leaves:
-            self.known_zero = after_then
-        else:
-            self._keep_unchanged(before, after_then, self.known_zero)
-        # code after `if (d == 0) return;` runs only when the test was false
-        # code after `if (d == 0) return;` runs only when the test was false, unless the branch
-        # that falls through changed the variable (`if (d != 0) { d = 0; } else return 1;`)
-        if then_leaves:
-            self.guarded = self.guarded | (nonzero_when(cond, False) - written(node.else_branch))
-        if else_leaves:
-            self.guarded = self.guarded | (nonzero_when(cond, True) - written(node.then_branch))
+        before, saved = dict(self.known_zero), self.guarded
+        # Each branch starts from what its test proves; the code after the if sees what holds at
+        # the end of every branch that falls through (one ending in return/break/continue does not),
+        # so `if (d == 0) return;` guards what follows, and `d = 0` in a branch undoes a guard.
+        ends = []
+        for branch, truth in ((node.then_branch, True), (node.else_branch, False)):
+            self.known_zero, self.guarded = dict(before), saved | nonzero_when(cond, truth)
+            self.visit(branch)
+            if not always_leaves(branch):
+                ends.append((self.guarded, self.known_zero))
+        if not ends:  # both branches leave: nothing after the if runs from here
+            self.known_zero, self.guarded = before, saved
+            return
+        self.guarded, self.known_zero = ends[0]
+        for guarded, zeros in ends[1:]:
+            self.guarded = self.guarded & guarded
+            self._keep_unchanged(self.known_zero, zeros)
 
     def visit_WhileStatement(self, node: WhileStatement):
         self.visit(node.condition)
@@ -303,10 +298,16 @@ class HeuristicAnalyzer:
         self.loop_exits.append({'break': [], 'continue': []})
         self.visit(body)
         exits = self.loop_exits.pop()
-        for guarded, zeros in exits['continue']:  # the update also runs after each `continue`
-            self.guarded = self.guarded & guarded
-            self._keep_unchanged(self.known_zero, zeros)
-        self.visit(update)
+        # the update runs after the body's end (if any path reaches it) and after each `continue`
+        reach = ([] if always_leaves(body) else [(self.guarded, self.known_zero)]) + exits['continue']
+        if reach:
+            self.guarded, self.known_zero = reach[0]
+            for guarded, zeros in reach[1:]:
+                self.guarded = self.guarded & guarded
+                self._keep_unchanged(self.known_zero, zeros)
+            self.visit(update)
+        else:  # every pass leaves through break/return: the update never runs
+            self.known_zero = dict(before)
         self.guarded = saved
         # after the loop: it ran zero times, or ended at the test, or left through a `break`
         self._keep_unchanged(before, self.known_zero, *(zeros for _, zeros in exits['break']))

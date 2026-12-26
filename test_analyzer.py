@@ -344,5 +344,25 @@ class TestLoopExits(unittest.TestCase):
             self.assertEqual(output(src), want)
 
 
+class TestFallThrough(unittest.TestCase):
+    """What follows an if (or a loop body) is what holds at the end of the paths that reach it."""
+
+    def test_guards_from_nested_leaving_branches_are_kept(self):
+        for body, want in (("if (x > 5) return 1;\n    else if (d == 0) return 2;\n    printf(\"%d\", 10 / d);", ""),
+                           ("for (i = 0; i < 3; i = i + 10 / d) { if (i > 5) break; else if (d == 0) break; }\n    printf(\"%d\", i);", "0")):
+            src = f"int main() {{\n    int d = 0;\n    int x = 1;\n    int i;\n    {body}\n    return 0;\n}}"
+            self.assertEqual(check(src)[0], NO_ISSUES)  # the division never runs with d == 0
+            self.assertEqual(output(src), want)
+
+    def test_the_update_is_skipped_when_every_pass_leaves(self):
+        for body in ("{ if (d != 0) continue; break; }", "{ printf(\"x\"); break; }"):
+            src = f"int main() {{\n    int d = 0;\n    int i;\n    for (i = 0; i < 3; i = i + 10 / d) {body}\n    return 0;\n}}"
+            self.assertEqual(check(src)[0], NO_ISSUES)
+
+    def test_a_zero_set_under_a_guard_is_seen(self):
+        src = "int main() {\n    int d = 5;\n    int x = 1;\n    if (d != 0) {\n        if (x) { d = 0; } else { return 1; }\n        printf(\"%d\", 10 / d);\n    }\n    return 0;\n}"
+        self.assertIn("Possible division by zero on line 6", check(src)[0])  # the outer test's guard hid it
+
+
 if __name__ == "__main__":
     unittest.main()
