@@ -364,5 +364,25 @@ class TestFallThrough(unittest.TestCase):
         self.assertIn("Possible division by zero on line 6", check(src)[0])  # the outer test's guard hid it
 
 
+class TestCodeRabbitReview(unittest.TestCase):
+    """Findings from the CodeRabbit review of PR #2."""
+
+    def test_a_shadowing_declaration_does_not_leak_through_continue(self):
+        src = ("int main() {\n    int d = 5;\n    for (int i = 0; i < 1; i = i + 10 / d) {\n"
+               "        int d = 0;\n        continue;\n    }\n    return 0;\n}")
+        self.assertEqual(check(src)[0], NO_ISSUES)  # the update divides by the outer d = 5
+
+    def test_a_semicolon_in_a_comment_is_not_the_end_of_the_statement(self):
+        src = ("int main() {\n    for (int i = 0; i < 3; ) {\n        printf( // message;\n"
+               "            \"x\");\n    }\n    return 0;\n}")
+        msg, fixed = check(src)
+        self.assertIn("Possible infinite loop on line 2", msg)
+        self.assertEqual(fixed, src)  # the edit used to land inside printf's argument list
+
+    def test_a_constant_that_wraps_to_0_is_a_zero_divisor(self):
+        self.assertIn("4294967296, which is 0 as a 32-bit int", check("int main() { return 1 / 4294967296; }")[0])
+        self.assertIn("'d' still holds the 0", check("int main() { int d = 4294967296; return 1 / d; }")[0])
+
+
 if __name__ == "__main__":
     unittest.main()

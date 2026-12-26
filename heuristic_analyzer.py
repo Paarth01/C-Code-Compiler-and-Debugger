@@ -64,6 +64,11 @@ def nonzero_when(test, truth):
     return set()
 
 
+def is_zero_literal(node):
+    """A number literal whose value is 0 once loaded as a 32-bit int (0, or 4294967296)."""
+    return isinstance(node, Literal) and node.value.isdigit() and wrap32(int(node.value)) == 0
+
+
 def always_leaves(node):
     """True when every path through node ends in return, break or continue."""
     if isinstance(node, (ReturnStatement, BreakStatement, ContinueStatement)):
@@ -150,7 +155,7 @@ class HeuristicAnalyzer:
         exactly one. Checks the text, not token.value, so a normalised value like `00` -> `0` is skipped."""
         hits = []
         for i, t in enumerate(self.tokens):
-            text = self.lines[t.line - 1][t.column - 1:] if 0 < t.line <= len(self.lines) else ''
+            text = self.lines[t.line - 1][t.column - 1:t.column + 1] if 0 < t.line <= len(self.lines) else ''
             if t.type == TokenType.NUMBER and text[:1] == '0' and not text[1:2].isdigit() and fits(i):
                 hits.append(t)
         return hits[0] if len(hits) == 1 else None
@@ -174,7 +179,7 @@ class HeuristicAnalyzer:
             params = {name for _, name in s.params} if isinstance(s, FunctionDeclaration) else set()
             written |= global_writes(s, params)
         self.const_zero = {s.var_name: s.line for s in decls
-                           if isinstance(s.value, Literal) and s.value.value == '0'
+                           if is_zero_literal(s.value)
                            and s.var_name not in written | self.address_taken}
         self.globals = {s.var_name for s in decls} - set(self.const_zero)
         self.generic_visit(node)
@@ -192,7 +197,7 @@ class HeuristicAnalyzer:
     def _set(self, name, value, line):
         if name is None:
             return
-        if isinstance(value, Literal) and value.value == '0' and name not in self.address_taken:
+        if is_zero_literal(value) and name not in self.address_taken:
             self.known_zero[name] = line
             self.guarded = self.guarded - {name}  # a 0 assigned after the test is not ruled out by it
         else:
@@ -203,12 +208,24 @@ class HeuristicAnalyzer:
         """A block or for loop: at its end, the names it declared get their outer state back."""
         self.scopes.append({})
         yield
-        for name, (line, guarded) in self.scopes.pop().items():
+        declared = self.scopes.pop()
+        self.guarded = self._unshadow(declared, self.guarded, self.known_zero)
+        # a break/continue state saved inside this scope leaves it too: unshadow it the same way
+        for exits in self.loop_exits:
+            for snap in exits['break'] + exits['continue']:
+                if snap[2] > len(self.scopes):
+                    snap[0], snap[2] = self._unshadow(declared, snap[0], snap[1]), len(self.scopes)
+
+    @staticmethod
+    def _unshadow(declared, guarded, known_zero):
+        """Give the names a scope declared their outer state back; returns the new guarded set."""
+        for name, (line, was_guarded) in declared.items():
             if line is None:
-                self.known_zero.pop(name, None)
+                known_zero.pop(name, None)
             else:
-                self.known_zero[name] = line
-            self.guarded = (self.guarded | {name}) if guarded else (self.guarded - {name})
+                known_zero[name] = line
+            guarded = (guarded | {name}) if was_guarded else (guarded - {name})
+        return guarded
 
     def visit_Block(self, node: Block):
         with self._scope():
@@ -279,11 +296,11 @@ class HeuristicAnalyzer:
 
     def visit_BreakStatement(self, node: BreakStatement):
         if self.loop_exits:  # this state reaches the code after the loop
-            self.loop_exits[-1]['break'].append((self.guarded, dict(self.known_zero)))
+            self.loop_exits[-1]['break'].append([self.guarded, dict(self.known_zero), len(self.scopes)])
 
     def visit_ContinueStatement(self, node: ContinueStatement):
         if self.loop_exits:  # this state reaches the for-update and the next test
-            self.loop_exits[-1]['continue'].append((self.guarded, dict(self.known_zero)))
+            self.loop_exits[-1]['continue'].append([self.guarded, dict(self.known_zero), len(self.scopes)])
 
     def visit_ForStatement(self, node: ForStatement):
         with self._scope():  # a declaration in the init ends with the loop
@@ -301,8 +318,8 @@ class HeuristicAnalyzer:
         # the update runs after the body's end (if any path reaches it) and after each `continue`
         reach = ([] if always_leaves(body) else [(self.guarded, self.known_zero)]) + exits['continue']
         if reach:
-            self.guarded, self.known_zero = reach[0]
-            for guarded, zeros in reach[1:]:
+            self.guarded, self.known_zero = reach[0][0], reach[0][1]
+            for guarded, zeros, *_ in reach[1:]:
                 self.guarded = self.guarded & guarded
                 self._keep_unchanged(self.known_zero, zeros)
             self.visit(update)
@@ -310,7 +327,7 @@ class HeuristicAnalyzer:
             self.known_zero = dict(before)
         self.guarded = saved
         # after the loop: it ran zero times, or ended at the test, or left through a `break`
-        self._keep_unchanged(before, self.known_zero, *(zeros for _, zeros in exits['break']))
+        self._keep_unchanged(before, self.known_zero, *(snap[1] for snap in exits['break']))
 
     # --- rule 1: loop condition never changes ---------------------------------------
 
@@ -367,8 +384,10 @@ class HeuristicAnalyzer:
             return None, None  # a `continue` would skip a line added at the end of the body
         line_no = body.statements[-1].line
         text = self.lines[line_no - 1] if 1 <= line_no <= len(self.lines) else ''
-        # Only when the last statement ends on its own line, so the new line lands inside the braces.
-        if not text.rstrip().endswith(';') or '{' in text or '}' in text:
+        # Only when the last statement ends on its own line (its last token there is the `;`, so a
+        # `;` inside a comment does not count) and no brace shares it, so the line lands inside the body.
+        on_line = [t.type for t in self.tokens if t.line == line_no]
+        if not on_line or on_line[-1] != TokenType.SEMICOLON or {TokenType.LBRACE, TokenType.RBRACE} & set(on_line):
             return None, None
         indent = text[:len(text) - len(text.lstrip())]
         return line_no, f"{indent}{var} = {var} {sign} 1;"
@@ -384,11 +403,12 @@ class HeuristicAnalyzer:
         if node.op != '/' or self.issue_found:
             return
         right, toks, kind = node.right, self.tokens, self._kind
-        if isinstance(right, Literal) and right.value == '0':
+        if is_zero_literal(right):
             # only the `0` token right after this division's own `/`: not `(0)`, `00` or another `/ 0`
             zero = self._zero_token(lambda i: kind(i - 1) == TokenType.SLASH
                                     and (toks[i - 1].line, toks[i - 1].column) == (node.line, node.col))
-            self._report(f"Division by zero on line {node.line}: the divisor is the constant 0.", zero)
+            shown = "0" if right.value == "0" else f"{right.value}, which is 0 as a 32-bit int"
+            self._report(f"Division by zero on line {node.line}: the divisor is the constant {shown}.", zero)
         elif isinstance(right, Identifier) and right.name in self.known_zero and right.name not in self.guarded:
             set_on = self.known_zero[right.name]
 
