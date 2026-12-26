@@ -123,6 +123,33 @@ class TestDivisionRule(unittest.TestCase):
             msg = check(f"int main() {{\n    int d = 0;\n    int x = 0;\n    {body}\n    return x;\n}}")[0]
             self.assertIn("'d' still holds the 0 assigned on line", msg)
 
+    def test_a_zero_declared_in_an_inner_scope_ends_with_it(self):
+        progs = {  # the division uses the outer, non-zero variable; the edit `int d = 1;` changed the output
+            "int d = 4;\n    {\n        int d = 0;\n        printf(\"%d \", d);\n    }": "0 25",
+            "int d = 4;\n    int k = 0;\n    for (int d = 0; k < 2; k++) {\n        printf(\"%d \", d);\n    }": "0 0 25",
+            "int d = 4;\n    if (d) {\n        int d = 0;\n        printf(\"%d \", d);\n    }": "0 25",
+        }
+        for decls, want in progs.items():
+            src = f"int main() {{\n    {decls}\n    printf(\"%d\", 100 / d);\n    return 0;\n}}"
+            self.assertEqual(check(src)[0], NO_ISSUES, decls)
+            self.assertEqual(output(src), want)
+        src = "int z = 5;\nint main() {\n    {\n        int z = 0;\n        printf(\"%d \", z);\n    }\n    printf(\"%d\", 10 / z);\n    return 0;\n}"
+        self.assertEqual(check(src)[0], NO_ISSUES)
+        self.assertEqual(output(src), "0 2")
+
+    def test_an_outer_zero_is_back_after_a_block_that_shadowed_it(self):
+        for outer in ("int z = 0;\nint main() {\n", "int main() {\n    int z = 0;\n"):
+            src = outer + "    {\n        int z = 5;\n        printf(\"%d \", 10 / z);\n    }\n    printf(\"%d\", 10 / z);\n    return 0;\n}"
+            msg, fixed = check(src)
+            self.assertIn("on line 7: 'z' still holds the 0 assigned on line", msg)  # `int z = 5` cleared it
+            self.assertEqual(output(fixed), "2 10")
+
+    def test_a_call_may_change_a_global_that_a_block_shadows(self):
+        src = ("int g = 0;\nint set() { g = 5; return 0; }\n{\n    int g = 1;\n    set();\n}\n"
+               "printf(\"%d\", 10 / g);")
+        self.assertEqual(check(src)[0], NO_ISSUES)
+        self.assertEqual(output(src), "2")
+
     def test_incremented_variable_is_no_longer_zero(self):
         self.assertEqual(check("int main() { int d = 0; d++; return 10 / d; }")[0], NO_ISSUES)
 

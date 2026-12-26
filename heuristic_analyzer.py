@@ -8,6 +8,7 @@ analyze() returns (explanation, fixed_code). fixed_code is the source with one s
 edit, or the source unchanged when no edit can be placed safely.
 """
 import operator
+from contextlib import contextmanager
 
 from lexer import Lexer
 from mini_parser import Parser
@@ -97,6 +98,7 @@ class HeuristicAnalyzer:
         self.address_taken = set() # variables that may change through a pointer
         self.globals = set()       # globals a call may change
         self.const_zero = {}       # global -> line of its `= 0`, for globals nothing ever changes
+        self.scopes = [{}]         # per open scope: name declared in it -> its outer (known_zero line, guarded)
 
     def analyze(self):
         try:
@@ -174,9 +176,27 @@ class HeuristicAnalyzer:
         else:
             self.known_zero.pop(name, None)
 
+    @contextmanager
+    def _scope(self):
+        """A block or for loop: at its end, the names it declared get their outer state back."""
+        self.scopes.append({})
+        yield
+        for name, (line, guarded) in self.scopes.pop().items():
+            if line is None:
+                self.known_zero.pop(name, None)
+            else:
+                self.known_zero[name] = line
+            self.guarded = (self.guarded | {name}) if guarded else (self.guarded - {name})
+
+    def visit_Block(self, node: Block):
+        with self._scope():
+            self.generic_visit(node)
+
     def visit_VarDeclaration(self, node: VarDeclaration):
         self.visit(node.value)
-        self._set(node.var_name, node.value, node.line)
+        name = node.var_name
+        self.scopes[-1].setdefault(name, (self.known_zero.get(name), name in self.guarded))
+        self._set(name, node.value, node.line)
 
     def visit_Assignment(self, node: Assignment):
         self.visit(node.value)
@@ -190,9 +210,12 @@ class HeuristicAnalyzer:
 
     def visit_FunctionCall(self, node: FunctionCall):
         self.generic_visit(node)
-        if node.name != 'printf':  # a call may change any global
+        if node.name != 'printf':  # a call may change any global, also one a block shadows here
             for g in self.globals:
                 self.known_zero.pop(g, None)
+                for scope in self.scopes:
+                    if g in scope:
+                        scope[g] = (None, scope[g][1])
 
     def _keep_unchanged(self, *states):
         """After a branch or loop, keep only zeros that every path left untouched."""
@@ -226,10 +249,11 @@ class HeuristicAnalyzer:
             self._visit_loop(node.condition, node.body)
 
     def visit_ForStatement(self, node: ForStatement):
-        self.visit(node.init)
-        self.visit(node.condition)
-        if node.condition is None or not self._infinite_loop(node, [node.body, node.update]):
-            self._visit_loop(node.condition, node.body, node.update)
+        with self._scope():  # a declaration in the init ends with the loop
+            self.visit(node.init)
+            self.visit(node.condition)
+            if node.condition is None or not self._infinite_loop(node, [node.body, node.update]):
+                self._visit_loop(node.condition, node.body, node.update)
 
     def _visit_loop(self, condition, *parts):
         before = dict(self.known_zero)
