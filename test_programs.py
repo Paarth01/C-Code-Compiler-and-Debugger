@@ -149,5 +149,32 @@ class TestHaltAndDebugger(unittest.TestCase):
         self.assertIn("already finished", out)
 
 
+class TestFoldingAndDivision(unittest.TestCase):
+    """The folder skipped function bodies, and `/` rounded toward -inf instead of toward zero."""
+
+    def test_constants_inside_functions_are_folded(self):
+        ops = [i.opcode for i in build("int main() { int a = 2 + 3 * 4; printf(\"%d\", a); return 0; }")]
+        self.assertNotIn("ADD", ops)  # was folded only at the top level
+        self.assertNotIn("MUL", ops)
+
+    def test_folding_reaches_nested_statements(self):
+        src = "int main() { int s = 0; for (int i = 0; i < 2 * 2; i++) { if (i == 1 + 1) s = s + 10 * 10; } printf(\"%d\", s); return 0; }"
+        ops = [i.opcode for i in build(src)]
+        self.assertNotIn("MUL", ops)
+        self.assertEqual(output(src), "100")
+
+    def test_runtime_division_truncates_toward_zero(self):
+        src = "int main() { int a = 0 - 5; int b = 2; int c = 7; int d = 0 - 2; printf(\"%d %d %d %d\", a / b, c / d, a / d, c / b); return 0; }"
+        self.assertEqual(output(src), "-2 -3 2 3")  # was "-3 -4 2 3"
+
+    def test_folded_division_truncates_toward_zero(self):
+        self.assertEqual(output("int main() { printf(\"%d %d\", (0 - 7) / 2, 7 / (0 - 2)); return 0; }"), "-3 -3")
+
+    def test_string_operands_do_not_crash_the_folder(self):
+        from ast_nodes import BinaryOp, Literal
+        node = BinaryOp(Literal('"a"', line=1), '+', Literal("1", line=1), line=1)
+        self.assertIs(ConstantFolder().optimize(node), node)
+
+
 if __name__ == "__main__":
     unittest.main()

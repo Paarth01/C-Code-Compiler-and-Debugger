@@ -9,6 +9,7 @@ Future Extensibility Hooks:
 """
 
 from ast_nodes import Program, VarDeclaration, Assignment, BinaryOp, Literal, Identifier, ASTNode
+from virtual_machine import c_div
 
 class ConstantFolder:
     """AST Traverse pass mathematically trimming pre-computable literals prior to IR scaling."""
@@ -18,7 +19,12 @@ class ConstantFolder:
         return visitor(node)
 
     def generic_visit(self, node: ASTNode):
-        # We bounce natively back unsupported nested classes unchanged smoothly
+        """Fold inside every child node (function bodies, blocks, loops, calls, ...)."""
+        for name, value in vars(node).items():
+            if isinstance(value, ASTNode):
+                setattr(node, name, self.optimize(value))
+            elif isinstance(value, list):
+                setattr(node, name, [self.optimize(v) if isinstance(v, ASTNode) else v for v in value])
         return node
 
     def visit_Program(self, node: Program):
@@ -40,16 +46,15 @@ class ConstantFolder:
 
         # Trims explicitly static integer logic loops saving runtime calculation parameters
         if isinstance(node.left, Literal) and isinstance(node.right, Literal):
-            left_val = int(node.left.value)
-            right_val = int(node.right.value)
-
             try:
+                left_val = int(node.left.value)
+                right_val = int(node.right.value)
                 if node.op == '+': return Literal(str(left_val + right_val), line=node.line)
                 elif node.op == '-': return Literal(str(left_val - right_val), line=node.line)
                 elif node.op == '*': return Literal(str(left_val * right_val), line=node.line)
                 elif node.op == '/':
                     if right_val != 0:
-                        return Literal(str(left_val // right_val), line=node.line)
+                        return Literal(str(c_div(left_val, right_val)), line=node.line)
             except Exception:
                 pass # Bypass failures allowing runtime handling cleanly
 

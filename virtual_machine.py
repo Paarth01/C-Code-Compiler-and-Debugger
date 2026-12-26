@@ -2,6 +2,12 @@ from typing import List
 from ir_generator import Instruction
 from exceptions import VMError
 
+def c_div(left: int, right: int) -> int:
+    """Integer division truncating toward zero, as in C (Python's // rounds toward -inf)."""
+    q = abs(left) // abs(right)
+    return q if (left < 0) == (right < 0) else -q
+
+
 class CallFrame:
     """Represents an isolated functional scope instantiation frame."""
     def __init__(self, return_ip: int):
@@ -202,7 +208,7 @@ class VirtualMachine:
             elif opcode == "DIV":
                 if right == 0:
                     raise VMError(f"Runtime Error at line {line}: Cannot divide by explicit zero bounds.")
-                self.stack.append(left // right)
+                self.stack.append(c_div(left, right))
             
             # Logic comparators natively wrap to integers simulating standard C environments natively 
             elif opcode == "EQ": self.stack.append(1 if left == right else 0)
