@@ -157,6 +157,23 @@ class TestUnsupportedStructs(unittest.TestCase):
     def test_struct_initialised_from_another(self):
         self.assertNotSupported("struct P a; struct P b = a;")
 
+    def test_arrow_and_star_dot_reach_the_field(self):
+        # '->' loaded through the struct's address once too often: (&p)->y = 5 wrote cell 2, not p.y.
+        src = """
+        struct P { int x; int y; };
+        int main() {
+            struct P p; p.x = 1; p.y = 2;
+            (&p)->y = 5;
+            printf("%d %d ", p.x, p.y);
+            (*(&p)).x = 7; (&p)->y++; int *q = &(&p)->y; *q = *q + 10;
+            printf("%d %d %d %d", p.x, p.y, (&p)->x, (*(&p)).y);
+            return 0;
+        }
+        """
+        vm = run(src)
+        self.assertEqual("".join(vm.stdout), "1 5 7 16 7 16")  # gcc; was "1 2 1 2 ..."
+        self.assertNotIn(2, vm.memory)  # the stray write
+
     def test_struct_fields_and_pointers_still_work(self):
         src = """
         struct P { int x; int *q; };

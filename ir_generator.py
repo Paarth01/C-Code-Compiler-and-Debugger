@@ -11,6 +11,11 @@ EXPRESSION_NODES = (
 )
 
 
+def is_struct(type_str: str) -> bool:
+    """A struct value (not a pointer to one). Code handles a struct through its address."""
+    return type_str.startswith("STRUCT ") and not type_str.endswith('*')
+
+
 class Instruction:
     def __init__(self, opcode: str, operand=None, line: int = 1):
         self.opcode = opcode
@@ -280,9 +285,7 @@ class IRGenerator:
             self.emit("ADD", line=node.line)
             self.emit("STORE_PTR", line=node.line)
         elif isinstance(node.target, StructAccess):
-            self._visit(node.target.object_node)
-            if node.target.is_pointer:
-                self.emit("LOAD_PTR", line=node.line)
+            self._visit(node.target.object_node)  # the struct's address, for '.' and '->' alike
             self.emit("LOAD_CONST", node.target.field_offset, node.line)
             self.emit("ADD", line=node.line)
             self.emit("STORE_PTR", line=node.line)
@@ -356,15 +359,14 @@ class IRGenerator:
                 self.emit("ADD", line=node.line)
             elif isinstance(node.right, StructAccess):
                 self._visit(node.right.object_node)
-                if node.right.is_pointer:
-                    self.emit("LOAD_PTR", line=node.line)
                 self.emit("LOAD_CONST", node.right.field_offset, node.line)
                 self.emit("ADD", line=node.line)
             else:
                 raise Exception("IR Error: Address-of requires identifier, array access, or struct access.")
         elif node.op == '*':
             self._visit(node.right)
-            self.emit("LOAD_PTR", line=node.line)
+            if not is_struct(getattr(node, 'type_info', '')):  # *p for a struct is its address, as for p.x
+                self.emit("LOAD_PTR", line=node.line)
 
     def visit_UpdateExpression(self, node: UpdateExpression):
         if isinstance(node.target, Identifier):
@@ -377,8 +379,6 @@ class IRGenerator:
             self.emit("ADD", line=node.line)
         elif isinstance(node.target, StructAccess):
             self._visit(node.target.object_node)
-            if node.target.is_pointer:
-                self.emit("LOAD_PTR", line=node.line)
             self.emit("LOAD_CONST", node.target.field_offset, node.line)
             self.emit("ADD", line=node.line)
         else:
@@ -393,7 +393,7 @@ class IRGenerator:
 
     def visit_Identifier(self, node: Identifier):
         type_str = getattr(node, 'type_info', '')
-        if '[' in type_str or type_str.startswith("STRUCT "):
+        if '[' in type_str or is_struct(type_str):  # used through its address; a pointer's value is one
             self.emit("LOAD_ADDR", self.resolve(node.name), node.line)
         else:
             self.emit("LOAD_VAR", self.resolve(node.name), node.line)
@@ -405,9 +405,7 @@ class IRGenerator:
         self.emit("LOAD_PTR", line=node.line)
 
     def visit_StructAccess(self, node: StructAccess):
-        self._visit(node.object_node) 
-        if node.is_pointer:
-            self.emit("LOAD_PTR", line=node.line) 
+        self._visit(node.object_node)  # the struct's address: p for p.x, the pointer's value for q->x
         self.emit("LOAD_CONST", node.field_offset, node.line)
         self.emit("ADD", line=node.line)
         self.emit("LOAD_PTR", line=node.line)

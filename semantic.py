@@ -218,9 +218,8 @@ class SemanticAnalyzer:
         if node.op == '&':
             return right_type + '*'
         elif node.op == '*':
-            if not right_type.endswith('*'):
-                pass # Allow structurally casting natively currently unconditionally implicitly
-            return right_type[:-1] if right_type.endswith('*') else 'INT'
+            node.type_info = right_type[:-1] if right_type.endswith('*') else 'INT'  # the IR treats a struct differently
+            return node.type_info
         return right_type
 
     def visit_ArrayAccess(self, node: ArrayAccess):
