@@ -203,7 +203,8 @@ class SemanticAnalyzer:
         if var_type and var_type.startswith("STRUCT ") and not var_type.endswith('*'):
             raise SemanticError(f"Semantic Error at line {node.line}: Assigning a whole struct is not supported; assign its fields one by one.")
         expr_type = decay(self.analyze(node.value))
-        if expr_type and expr_type != var_type:
+        null = var_type and var_type.endswith('*') and isinstance(node.value, Literal) and str(node.value.value) == "0"
+        if expr_type and expr_type != var_type and not null:  # `p = 0` is C's null pointer constant
              raise SemanticError(f"Semantic Error at line {node.line}: Type mismatch out of bounds. Expected {var_type}, got {expr_type}.")
 
     def visit_BinaryOp(self, node: BinaryOp):

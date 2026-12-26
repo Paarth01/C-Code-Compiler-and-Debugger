@@ -118,10 +118,15 @@ class TestPointerTypes(unittest.TestCase):
         """
         self.assertEqual(output(src), "3 2 1 10 5")
 
+    def test_null_pointer_constant(self):
+        # `p = 0;` was a type mismatch ("Expected INT*, got INT"); gcc prints "null 1".
+        src = "int main() { int x = 3; int *p = &x; p = 0; if (p == 0) { printf(\"null \"); } p = &x; p = 1 - 1; printf(\"%d\", p == 0); return 0; }"
+        self.assertEqual(output(src), "null 1")
+
     def test_mismatched_assignments_are_still_rejected(self):
         from exceptions import SemanticError
         for body in ("int x; int *p; x = p;", "int x; int *p; x = p + 1;", "int a[2]; int *p; a = p;",
-                     "int a[2]; int b[2]; a = b;", "int *p; int **q; p = q;"):
+                     "int a[2]; int b[2]; a = b;", "int *p; int **q; p = q;", "int *p; p = 1;"):
             with self.subTest(body=body), self.assertRaises(SemanticError):
                 build("int main() { " + body + " return 0; }")
 
