@@ -340,8 +340,9 @@ class HeuristicAnalyzer:
             return
         right, toks, kind = node.right, self.tokens, self._kind
         if isinstance(right, Literal) and right.value == '0':
-            # the `0` right after a `/` on this line, never text inside a string
-            zero = self._zero_token(lambda i: kind(i - 1) == TokenType.SLASH and toks[i - 1].line == node.line)
+            # only the `0` token right after this division's own `/`: not `(0)`, `00` or another `/ 0`
+            zero = self._zero_token(lambda i: kind(i - 1) == TokenType.SLASH
+                                    and (toks[i - 1].line, toks[i - 1].column) == (node.line, node.col))
             self._report(f"Division by zero on line {node.line}: the divisor is the constant 0.", zero)
         elif isinstance(right, Identifier) and right.name in self.known_zero and right.name not in self.guarded:
             set_on = self.known_zero[right.name]

@@ -248,7 +248,7 @@ class Parser:
         while self.match(TokenType.OR):
             op_t = self.previous()
             right = self.parse_logical_and()
-            left = BinaryOp(left, op_t.value, right, line=op_t.line)
+            left = BinaryOp(left, op_t.value, right, line=op_t.line, col=op_t.column)
         return left
 
     def parse_logical_and(self) -> ASTNode:
@@ -256,7 +256,7 @@ class Parser:
         while self.match(TokenType.AND):
             op_t = self.previous()
             right = self.parse_equality()
-            left = BinaryOp(left, op_t.value, right, line=op_t.line)
+            left = BinaryOp(left, op_t.value, right, line=op_t.line, col=op_t.column)
         return left
         
     def parse_equality(self) -> ASTNode:
@@ -264,7 +264,7 @@ class Parser:
         while self.match(TokenType.EQUALS, TokenType.NOT_EQUALS):
             op_t = self.previous()
             right = self.parse_relational()
-            left = BinaryOp(left, op_t.value, right, line=op_t.line)
+            left = BinaryOp(left, op_t.value, right, line=op_t.line, col=op_t.column)
         return left
         
     def parse_relational(self) -> ASTNode:
@@ -272,7 +272,7 @@ class Parser:
         while self.match(TokenType.LESS, TokenType.GREATER, TokenType.LESS_EQUAL, TokenType.GREATER_EQUAL):
             op_t = self.previous()
             right = self.parse_additive()
-            left = BinaryOp(left, op_t.value, right, line=op_t.line)
+            left = BinaryOp(left, op_t.value, right, line=op_t.line, col=op_t.column)
         return left
 
     def parse_additive(self) -> ASTNode:
@@ -280,7 +280,7 @@ class Parser:
         while self.match(TokenType.PLUS, TokenType.MINUS):
             op_t = self.previous()
             right = self.parse_multiplicative()
-            left = BinaryOp(left, op_t.value, right, line=op_t.line)
+            left = BinaryOp(left, op_t.value, right, line=op_t.line, col=op_t.column)
         return left
 
     def parse_multiplicative(self) -> ASTNode:
@@ -288,7 +288,7 @@ class Parser:
         while self.match(TokenType.STAR, TokenType.SLASH):
             op_t = self.previous()
             right = self.parse_unary()
-            left = BinaryOp(left, op_t.value, right, line=op_t.line)
+            left = BinaryOp(left, op_t.value, right, line=op_t.line, col=op_t.column)
         return left
 
     def parse_unary(self) -> ASTNode:

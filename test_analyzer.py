@@ -38,11 +38,20 @@ class TestDivisionRule(unittest.TestCase):
         self.assertEqual(output(fixed), "50")
 
     def test_no_edit_when_the_divisor_is_not_a_single_plain_0(self):
-        for line in ("int z = 10 / (0);", "int z = 1 / 0 + 2 / 0;"):
+        for line in ("int z = 10 / (0);", "int z = 10 / (0) + 5 / 0;", "int a = 7; int z = a / 00 + 3 / 0;",
+                     "int z = 10 / (0); int y = 5 /\n        0;"):
             src = f"int main() {{\n    {line}\n    return z;\n}}"
             msg, fixed = check(src)
             self.assertIn("Division by zero on line 2", msg)
-            self.assertEqual(fixed, src)
+            self.assertEqual(fixed, src)  # the reported division is the first; the edit hit the other `/ 0`
+
+    def test_literal_zero_fix_edits_the_reported_division(self):
+        msg, fixed = check("int main() {\n    int z = 1 / 0 + 2 / 0;\n    return z;\n}")
+        self.assertIn("    int z = 1 / 1 + 2 / 0;", fixed)  # the next check reports the second one
+        src = "int main() {\n    int y = 5 /\n        0;\n    printf(\"%d\", y);\n    return 0;\n}"
+        msg, fixed = check(src)
+        self.assertIn("Division by zero on line 2", msg)
+        self.assertEqual(output(fixed), "5")
 
     def test_zero_from_the_other_branch_is_ignored(self):
         src = "int main() { int c = 1; int x = 0; int d; if (c) d = 0; else x = 10 / d; return x; }"
