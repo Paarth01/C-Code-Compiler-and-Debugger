@@ -277,5 +277,24 @@ class TestFolding(unittest.TestCase):
         self.assertEqual((target.index_node.value, ast.statements[1].value.value), ("3", "2"))
 
 
+
+class TestReviewExtras(unittest.TestCase):
+    """Two leftovers from the second review: VLA sizes below zero, and '.'/'->' mix-ups."""
+
+    def test_negative_array_size_is_an_error_not_an_overlap(self):
+        from exceptions import VMError
+        src = "int main() { int x = 5; int n = 0 - 3; int a[n]; int b[3]; b[1] = 9; printf(\"%d\", x); return 0; }"
+        with self.assertRaisesRegex(VMError, "array size -3 is negative"):
+            run(src)  # used to print 9: b overlapped x
+
+    def test_dot_and_arrow_must_match_the_operand(self):
+        from exceptions import SemanticError
+        decl = "struct P { int x; int y; }; int main() { struct P p; p.x = 1; "
+        for bad in ("p->x = 2;", "(&p).x = 2;"):
+            with self.assertRaises(SemanticError):  # gcc rejects both
+                build(decl + bad + " return 0; }")
+        self.assertEqual(output(decl + "(&p)->y = 4; printf(\"%d %d\", p.x, (*(&p)).y); return 0; }"), "1 4")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -153,6 +153,8 @@ class VirtualMachine:
             if not self.stack:
                  raise VMError(f"Runtime Error at line {line}: missing size for ALLOC_VAR")
             size = int(self.stack.pop())
+            if size < 0:  # a variable-length array `int a[n]` with n < 0 would move the stack back over live cells
+                raise VMError(f"Runtime Error at line {line}: array size {size} is negative.")
             frame = self.call_stack[-1] if self.call_stack else None
             env, sizes = (frame.env, frame.sizes) if frame else (self.global_env, self.global_sizes)
             if operand in env and sizes.get(operand, 0) >= size:

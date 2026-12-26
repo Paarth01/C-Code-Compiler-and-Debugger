@@ -253,6 +253,10 @@ class SemanticAnalyzer:
         if s_name not in self.structs:
             raise SemanticError(f"Semantic Error at line {node.line}: Unknown struct '{s_name}'.")
             
+        if node.is_pointer != (obj_type.count('*') == 1):  # gcc rejects both mix-ups
+            want = "'->' needs a pointer to a struct (use '.')" if node.is_pointer else "'.' needs a struct (use '->' on a pointer)"
+            raise SemanticError(f"Semantic Error at line {node.line}: {want}.")
+
         if node.field_name not in self.structs[s_name]['fields']:
             raise SemanticError(f"Semantic Error at line {node.line}: Unknown field '{node.field_name}' in struct '{s_name}'.")
             
