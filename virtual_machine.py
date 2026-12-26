@@ -13,6 +13,29 @@ def c_div(left: int, right: int) -> int:
     return wrap32(q if (left < 0) == (right < 0) else -q)
 
 
+ESCAPES = {'n': '\n', 't': '\t', '\\': '\\', '"': '"'}
+
+
+def c_format(fmt: str, values) -> str:
+    """printf's subset: %d, %%, and the escapes \\n \\t \\\\ \\" (the lexer keeps them raw).
+    A %d with no value left is printed as written."""
+    out, values, i = [], list(values), 0
+    while i < len(fmt):
+        pair = fmt[i:i + 2]
+        if pair[:1] == '\\' and pair[1:] in ESCAPES:
+            out.append(ESCAPES[pair[1:]])
+        elif pair == '%%':
+            out.append('%')
+        elif pair == '%d' and values:
+            out.append(str(values.pop(0)))
+        else:
+            out.append(fmt[i])
+            i += 1
+            continue
+        i += 2
+    return ''.join(out)
+
+
 STACK_BASE = 1000        # variables and frames get cells from here up...
 HEAP_BASE = 100_000_000  # ...and never reach malloc's cells, which start here (memory is sparse, so room is free)
 MAX_CALL_DEPTH = 100_000  # a frame costs Python memory even with no locals, so runaway recursion must end
@@ -157,10 +180,18 @@ class VirtualMachine:
                 raise VMError(f"Runtime Error at line {line}: array size {size} is negative.")
             frame = self.call_stack[-1] if self.call_stack else None
             env, sizes = (frame.env, frame.sizes) if frame else (self.global_env, self.global_sizes)
-            if operand in env and sizes.get(operand, 0) >= size:
+            old, old_size = env.get(operand), sizes.get(operand)
+            if old is not None and old_size is not None and (old_size >= size or old + old_size == self.next_stack_addr):
                 # The same declaration again (the next pass of a loop body). As in C, the block's
-                # object reuses its storage; a shadowing declaration has its own name (x#2).
-                addr = env[operand]
+                # object reuses its storage; a shadowing declaration has its own name (x#2). A
+                # variable-length array that grew is extended in place when its cells are the newest.
+                # ponytail: if later declarations sit above it, a grown array still takes new cells
+                addr = old
+                if size > old_size:
+                    if addr + size > HEAP_BASE:
+                        raise VMError(f"Runtime Error at line {line}: stack overflow (variables would run into the heap at {HEAP_BASE}).")
+                    self.next_stack_addr = addr + size
+                    sizes[operand] = size
             else:
                 addr = self.next_stack_addr
                 if addr + size > HEAP_BASE:
@@ -310,12 +341,7 @@ class VirtualMachine:
             if fmt_str.startswith('"') and fmt_str.endswith('"'):
                 fmt_str = fmt_str[1:-1]
             
-            # Format %d iteratively
-            for val in args[1:]:
-                fmt_str = fmt_str.replace("%d", str(val), 1)
-                
-            # Handle standard newlines
-            fmt_str = fmt_str.replace("\\n", "\n")
+            fmt_str = c_format(fmt_str, args[1:])
             self.stdout.append(fmt_str)
             self.stack.append(len(fmt_str))  # printf returns the number of characters written
             

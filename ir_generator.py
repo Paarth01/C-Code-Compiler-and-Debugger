@@ -361,6 +361,8 @@ class IRGenerator:
                 self._visit(node.right.object_node)
                 self.emit("LOAD_CONST", node.right.field_offset, node.line)
                 self.emit("ADD", line=node.line)
+            elif isinstance(node.right, UnaryOp) and node.right.op == '*':
+                self._visit(node.right.right)  # &*p is p
             else:
                 raise Exception("IR Error: Address-of requires identifier, array access, or struct access.")
         elif node.op == '*':

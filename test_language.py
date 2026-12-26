@@ -296,5 +296,23 @@ class TestReviewExtras(unittest.TestCase):
         self.assertEqual(output(decl + "(&p)->y = 4; printf(\"%d %d\", p.x, (*(&p)).y); return 0; }"), "1 4")
 
 
+
+class TestFinalReview(unittest.TestCase):
+    """Leftovers from the final review; expected values are gcc 6.3's output."""
+
+    def test_printf_escapes_and_percent(self):
+        src = r'int main() { int a = printf("a\tb\n"); int b = printf("100%%\n"); int c = printf("q\"x\\y\n"); printf("%d %d %d", a, b, c); return 0; }'
+        self.assertEqual(output(src), 'a\tb\n100%\nq"x\\y\n4 5 6')  # \t and %% used to print as written
+
+    def test_growing_vla_in_a_loop_does_not_overflow(self):
+        src = "int main() { int i; for (i = 1; i <= 15000; i++) { int a[i]; a[0] = i; a[i - 1] = i; } printf(\"%d\", i); return 0; }"
+        vm = run(src, max_steps=400_000)
+        self.assertEqual("".join(vm.stdout), "15001")  # each pass used to take new cells: stack overflow
+        self.assertLess(vm.next_stack_addr, 1000 + 15000 + 100)
+
+    def test_malloc_assigns_to_any_pointer_and_address_of_deref(self):
+        src = "int main() { int **m; m = malloc(2); m[0] = malloc(1); m[0][0] = 5; int x = 5; int *p = &x; int *q = &*p; *q = 6; printf(\"%d %d\", m[0][0], x); return 0; }"
+        self.assertEqual(output(src), "5 6")  # was a type mismatch, then an IR exception
+
 if __name__ == "__main__":
     unittest.main()

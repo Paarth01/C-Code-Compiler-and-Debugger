@@ -77,6 +77,11 @@ class Lexer:
         self.advance() # Skip the opening quote
         result = ""
         while self.current_char is not None and self.current_char != '"':
+            if self.current_char == '\\':  # keep escapes raw for printf to decode; \" does not end the string
+                result += self.current_char
+                self.advance()
+                if self.current_char is None:
+                    break
             result += self.current_char
             self.advance()
             

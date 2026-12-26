@@ -204,7 +204,9 @@ class SemanticAnalyzer:
             raise SemanticError(f"Semantic Error at line {node.line}: Assigning a whole struct is not supported; assign its fields one by one.")
         expr_type = decay(self.analyze(node.value))
         null = var_type and var_type.endswith('*') and isinstance(node.value, Literal) and str(node.value.value) == "0"
-        if expr_type and expr_type != var_type and not null:  # `p = 0` is C's null pointer constant
+        # malloc returns void* in C, which converts to any pointer type
+        any_ptr = var_type and var_type.endswith('*') and isinstance(node.value, FunctionCall) and node.value.name == "malloc"
+        if expr_type and expr_type != var_type and not (null or any_ptr):  # `p = 0` is C's null pointer constant
              raise SemanticError(f"Semantic Error at line {node.line}: Type mismatch out of bounds. Expected {var_type}, got {expr_type}.")
 
     def visit_BinaryOp(self, node: BinaryOp):
