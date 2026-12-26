@@ -79,9 +79,16 @@ class TestStackAndHeap(unittest.TestCase):
         self.assertLess(peak, STACK_BASE + 1100)
 
     def test_stack_overflow_is_an_error_not_corruption(self):
-        vm = VirtualMachine(build("int main() { int a[1000000]; return 0; }"))  # stack starts at 1000, heap at 1,000,000
+        vm = VirtualMachine(build("int main() { int a[100000000]; return 0; }"))  # stack starts at 1000, heap at 100,000,000
         with self.assertRaisesRegex(VMError, "stack overflow"):
             vm.execute()
+
+    def test_a_global_array_of_a_million_ints(self):
+        # Globals share the region below the heap, which started at 1,000,000: this was a "stack overflow".
+        src = "int a[1000000]; int main() { a[999999] = 7; printf(\"%d\", a[999999]); return 0; }"
+        self.assertEqual("".join(execute(src).stdout), "7")
+        with self.assertRaisesRegex(VMError, r"line 1: out of memory for global variables \(variables would run into the heap"):
+            execute("int a[100000000]; int main() { return 0; }")
 
 
 DIV0 = 'int main() { int z = 0; printf("before\\n"); printf("%d\\n", 10 / z); printf("after\\n"); return 0; }'

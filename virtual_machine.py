@@ -13,8 +13,8 @@ def c_div(left: int, right: int) -> int:
     return wrap32(q if (left < 0) == (right < 0) else -q)
 
 
-STACK_BASE = 1000      # variables and frames get cells from here up...
-HEAP_BASE = 1_000_000  # ...and never reach malloc's cells, which start here
+STACK_BASE = 1000        # variables and frames get cells from here up...
+HEAP_BASE = 100_000_000  # ...and never reach malloc's cells, which start here (memory is sparse, so room is free)
 
 
 class CallFrame:
@@ -158,7 +158,8 @@ class VirtualMachine:
             else:
                 addr = self.next_stack_addr
                 if addr + size > HEAP_BASE:
-                    raise VMError(f"Runtime Error at line {line}: stack overflow (variables would run into the heap at {HEAP_BASE}).")
+                    what = "stack overflow" if frame else "out of memory for global variables"
+                    raise VMError(f"Runtime Error at line {line}: {what} (variables would run into the heap at {HEAP_BASE}).")
                 self.next_stack_addr += size
                 sizes[operand] = size
             self.stack.append(addr)
