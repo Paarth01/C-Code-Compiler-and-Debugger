@@ -18,6 +18,10 @@ def decay(type_str):
     return type_str[:-2] + '*' if type_str and type_str.endswith('[]') else type_str
 
 
+def is_string(node):
+    return isinstance(node, Literal) and str(node.value).startswith('"')
+
+
 class SymbolTable:
     """
     Simulates environment encapsulation pushing explicit hierarchical variables arrays.
@@ -128,12 +132,17 @@ class SemanticAnalyzer:
             self.analyze(node.value)
 
     def visit_FunctionCall(self, node: FunctionCall):
-        if node.name in ("printf", "malloc", "free"):
-            for a in node.args:
+        if node.name == "printf":
+            if not (node.args and is_string(node.args[0])):
+                raise SemanticError(f"Semantic Error at line {node.line}: printf needs a string literal as its first argument (the format).")
+            for a in node.args[1:]:
                 self.analyze(a)
-            if node.name == "malloc":
-                return "INT*"
             return "INT"
+        if node.name in ("malloc", "free"):
+            if len(node.args) != 1:
+                raise SemanticError(f"Semantic Error at line {node.line}: Function '{node.name}' expects 1 argument.")
+            self.analyze(node.args[0])
+            return "INT*" if node.name == "malloc" else "INT"
             
         if node.name not in self.functions:
             raise SemanticError(f"Semantic Error at line {node.line}: Attempted to invoke undefined function '{node.name}'.")
@@ -251,8 +260,8 @@ class SemanticAnalyzer:
         return field_info['type']
 
     def visit_Literal(self, node: Literal):
-        if str(node.value).startswith('"'):
-            return 'STRING'
+        if is_string(node):  # printf's format never gets here (visit_FunctionCall); Mini C has no char*
+            raise SemanticError(f"Semantic Error at line {node.line}: String literals are only supported as printf's format string.")
         return 'INT'
         
     def visit_Identifier(self, node: Identifier):

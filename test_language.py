@@ -204,6 +204,27 @@ class TestStringLiterals(unittest.TestCase):
         with self.assertRaises(SemanticError):
             build('int main() { int x; x = "12"; return 0; }')
 
+    def test_strings_are_only_printf_formats(self):
+        # These passed the semantic check, then the VM crashed with a Python TypeError ("hello" + 1).
+        from exceptions import SemanticError
+        for body in ('printf("hello\\n" + 1);', 'int x = "ab" + 1;', 'int x = 1 / "ab";', 'int x = "a" < 2;',
+                     'int x = !"a";', 'int x = "12";', 'int *p = malloc("x");', 'printf("%d", "x");'):
+            with self.subTest(body=body), self.assertRaisesRegex(SemanticError, "(?i)string literal"):
+                build("int main() { " + body + " return 0; }")
+
+
+class TestBuiltinArity(unittest.TestCase):
+    """printf() and malloc() with no argument passed the semantic check and crashed the VM (IndexError)."""
+
+    def test_wrong_builtin_calls_are_rejected(self):
+        from exceptions import SemanticError
+        for call in ("printf()", "printf(x)", "printf(5)", "malloc()", "malloc(1, 2)", "free()", "free(p, p)"):
+            with self.subTest(call=call), self.assertRaisesRegex(SemanticError, "printf needs a string literal|expects 1 argument"):
+                build("int main() { int x = 1; int *p = malloc(1); " + call + "; return 0; }")
+
+    def test_right_builtin_calls_still_work(self):
+        self.assertEqual(output('int main() { int *p = malloc(2); p[1] = 4; printf("%d %d\\n", p[1], 5); free(p); return 0; }'), "4 5\n")
+
 
 class TestIntegerLiterals(unittest.TestCase):
     """A leading 0 was ignored (010 was 10; gcc: 8), and a literal longer than Python's
