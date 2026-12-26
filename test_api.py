@@ -81,6 +81,13 @@ class TestApi(unittest.TestCase):
             self.assertEqual(msg["status"], "ERROR")
             self.assertIn("stopped after", msg["error"])
 
+    def test_breakpoint_on_the_first_instruction(self):
+        sid = self.start()
+        self.client.post("/debug/breakpoints/sync", json={"session_id": sid, "breakpoint_ips": [0, 3]})
+        stops = [self.client.post("/debug/continue", json={"session_id": sid}).json() for _ in range(3)]
+        self.assertEqual([(s["status"], s["ip"]) for s in stops[:2]], [("BREAKPOINT", 0), ("BREAKPOINT", 3)])  # 0 was skipped
+        self.assertEqual(stops[2]["status"], "HALTED")
+
     def test_a_faulted_session_reports_the_fault(self):
         sid = self.start(DIV0)
         with self.client.websocket_connect(f"/debug/ws/{sid}") as ws:

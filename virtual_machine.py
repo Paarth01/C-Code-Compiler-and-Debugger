@@ -43,6 +43,7 @@ class VirtualMachine:
         
         self.trace_logs = []        
         self.breakpoints = set()
+        self.hit_breakpoint = False  # continue_execution has stopped at a breakpoint
         self.stdout = []
         self.error = None  # the first runtime error; the program is dead after it
 
@@ -312,13 +313,15 @@ class VirtualMachine:
         Executes natively until a breakpoint is matched or the VM halts securely.
         Returns: 'BREAKPOINT' or 'HALTED'
         """
-        # If currently resting explicitly on a breakpoint, safely step over it initially
-        if self.ip in self.breakpoints:
+        # Resuming steps over the breakpoint we are stopped on. Before anything has run, a
+        # breakpoint on the first instruction has not been reached yet, so it is hit (once).
+        if self.ip in self.breakpoints and (self.steps or self.hit_breakpoint):
             if not self.step():
                 return "HALTED"
-                
+
         while self.ip < len(self.instructions):
             if self.ip in self.breakpoints:
+                self.hit_breakpoint = True
                 return "BREAKPOINT"
             if not self.step():
                 return "HALTED"

@@ -15,7 +15,7 @@ class DebuggerCLI(cmd.Cmd):
     def __init__(self, vm: VirtualMachine):
         super().__init__()
         self.vm = vm
-        self.breakpoints = set()
+        self.breakpoints = vm.breakpoints  # the VM's own set, so continue_execution sees them
         self.printed = 0  # how many vm.stdout entries have been shown
 
     def _flush_stdout(self):
@@ -67,39 +67,19 @@ class DebuggerCLI(cmd.Cmd):
             print("Execution already finished. Cannot continue.")
             return
 
-        # Advance exactly 1 step if sitting cleanly ON a breakpoint to avoid sticking
-        if self.vm.ip in self.breakpoints:
-            try:
-                running = self.vm.step()
-            except VMError as e:
-                self._flush_stdout()
-                print(f"VM Runtime Dump: {e}")
-                return
-            if not running:
-                self._flush_stdout()
-                print("\n*** Execution Reached EOF (Completed cleanly) ***")
-                self._print_focus()
-                return
+        try:
+            status = self.vm.continue_execution()
+        except VMError as e:
+            self._flush_stdout()
+            print(f"\nVM Runtime Dump: {e}")
+            self._print_focus()
+            return
 
-        # Free execution loop
-        while self.vm.ip < len(self.vm.instructions):
-            if self.vm.ip in self.breakpoints:
-                self._flush_stdout()
-                print(f"\n*** Breakpoint Hit natively at instruction [{self.vm.ip}] ***")
-                self._print_focus()
-                return
-            
-            try:
-                if not self.vm.step():
-                    break
-            except VMError as e:
-                self._flush_stdout()
-                print(f"\nVM Runtime Dump: {e}")
-                self._print_focus()
-                return
-                
         self._flush_stdout()
-        print("\n*** Execution Reached EOF (Completed cleanly) ***")
+        if status == "BREAKPOINT":
+            print(f"\n*** Breakpoint Hit natively at instruction [{self.vm.ip}] ***")
+        else:
+            print("\n*** Execution Reached EOF (Completed cleanly) ***")
         self._print_focus()
 
     def do_step(self, arg):

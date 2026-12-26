@@ -78,5 +78,27 @@ class TestFaults(unittest.TestCase):
         self.assertNotIn("underflow", out)
 
 
+class TestBreakpoints(unittest.TestCase):
+    """continue always stepped over a breakpoint at the current ip, so one on the first instruction was never hit."""
+
+    SRC = 'int a = 5; int b = a + 2 * 3; printf("%d\\n", b);'
+
+    def test_breakpoint_on_the_first_instruction_is_hit_once(self):
+        vm = VirtualMachine(build(self.SRC))
+        vm.breakpoints = {0, 3}
+        self.assertEqual((vm.continue_execution(), vm.ip), ("BREAKPOINT", 0))  # was ip 3
+        self.assertEqual((vm.continue_execution(), vm.ip), ("BREAKPOINT", 3))  # not stuck on 0
+        self.assertEqual(vm.continue_execution(), "HALTED")
+        self.assertEqual(vm.stdout, ["11\n"])
+
+    def test_debugger_run_stops_on_the_first_instruction(self):
+        _, out = debug(self.SRC, "break 0", "break 3", "run", "continue", "continue")
+        self.assertIn("Breakpoint Hit natively at instruction [0]", out)
+        rest = out.split("instruction [0]", 1)[1]
+        self.assertIn("Breakpoint Hit natively at instruction [3]", rest)
+        self.assertIn("11", rest.split("instruction [3]", 1)[1])
+        self.assertIn("Completed cleanly", rest)
+
+
 if __name__ == "__main__":
     unittest.main()
