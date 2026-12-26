@@ -4,6 +4,13 @@ from ast_nodes import (
     StructDeclaration, StructAccess, ArrayAccess, ForStatement, BreakStatement, ContinueStatement, UpdateExpression
 )
 
+# Expression nodes push exactly one value. Used as a statement (`i++;`, `f();`), that
+# value must be popped, or it is left on the shared operand stack and corrupts later code.
+EXPRESSION_NODES = (
+    BinaryOp, UnaryOp, Literal, Identifier, FunctionCall, UpdateExpression, ArrayAccess, StructAccess
+)
+
+
 class Instruction:
     def __init__(self, opcode: str, operand=None, line: int = 1):
         self.opcode = opcode
@@ -32,6 +39,7 @@ class IRGenerator:
         # Implicitly execute 'main' entry point if natively defined
         if "main" in self.functions_ptr:
             self.emit("CALL", "main")
+            self.emit("POP")  # main's return value
             
         self.emit("HALT") # cleanly drops out
         
@@ -53,20 +61,26 @@ class IRGenerator:
     def generic_visit(self, node: ASTNode):
         pass # Allow soft pass for unhandled endpoints currently
 
+    def _visit_statement(self, node: ASTNode):
+        """Visit a node in statement position, discarding the value of an expression."""
+        self._visit(node)
+        if isinstance(node, EXPRESSION_NODES):
+            self.emit("POP", line=node.line)
+
     def visit_Program(self, node: Program):
         for stmt in node.statements:
-            self._visit(stmt)
+            self._visit_statement(stmt)
 
     def visit_Block(self, node: Block):
         for stmt in node.statements:
-            self._visit(stmt)
+            self._visit_statement(stmt)
 
     def visit_IfStatement(self, node: IfStatement):
         self._visit(node.condition)
         
         # Placeholder for jump
         jmp_false_idx = self.emit("JMP_IF_FALSE", 0, node.line)
-        self._visit(node.then_branch)
+        self._visit_statement(node.then_branch)
         
         jmp_idx = None
         if node.else_branch:
@@ -76,7 +90,7 @@ class IRGenerator:
         self.instructions[jmp_false_idx].operand = len(self.instructions)
         
         if node.else_branch:
-            self._visit(node.else_branch)
+            self._visit_statement(node.else_branch)
             # Patch absolute jump to arrive here
             self.instructions[jmp_idx].operand = len(self.instructions)
 
@@ -88,7 +102,7 @@ class IRGenerator:
         jmp_false_idx = self.emit("JMP_IF_FALSE", 0, node.line)
         self.loop_break_stack.append([])
         
-        self._visit(node.body)
+        self._visit_statement(node.body)
         
         self.emit("JMP", start_idx, node.line)
         
@@ -101,7 +115,7 @@ class IRGenerator:
 
     def visit_ForStatement(self, node: ForStatement):
         if node.init:
-            self._visit(node.init)
+            self._visit_statement(node.init)
             
         start_idx = len(self.instructions)
         
@@ -113,14 +127,14 @@ class IRGenerator:
         self.loop_break_stack.append([])
         self.loop_continue_stack.append([]) 
         
-        self._visit(node.body)
+        self._visit_statement(node.body)
         
         update_idx = len(self.instructions)
         for c_idx in self.loop_continue_stack.pop():
             self.instructions[c_idx].operand = update_idx
             
         if node.update:
-            self._visit(node.update)
+            self._visit_statement(node.update)
             
         self.emit("JMP", start_idx, node.line)
         
@@ -158,8 +172,10 @@ class IRGenerator:
         for p_type, p_name in reversed(node.params):
             self.emit("STORE", p_name, node.line)
             
-        # Compile body logic
+        # Compile body logic. Falling off the end returns 0, so every call pushes exactly
+        # one value (a call used as a statement then pops it).
         self._visit(node.body)
+        self.emit("LOAD_CONST", 0, node.line)
         self.emit("RET", line=node.line)
         
         self.instructions[skip_idx].operand = len(self.instructions)
@@ -167,6 +183,8 @@ class IRGenerator:
     def visit_ReturnStatement(self, node: ReturnStatement):
         if node.value:
             self._visit(node.value)
+        else:
+            self.emit("LOAD_CONST", 0, node.line)  # `return;` still yields one value
         self.emit("RET", line=node.line)
 
     def visit_FunctionCall(self, node: FunctionCall):

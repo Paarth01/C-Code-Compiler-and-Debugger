@@ -156,6 +156,12 @@ class VirtualMachine:
             
         elif opcode == "FREE":
             addr = self.stack.pop()
+            self.stack.append(0)  # free() has no value; push a placeholder like any call
+
+        elif opcode == "POP":
+            if not self.stack:
+                raise VMError(f"Runtime Error at line {line}: stack underflow discarding a value.")
+            self.stack.pop()
 
         elif opcode == "NOT":
             if not self.stack:
@@ -244,6 +250,7 @@ class VirtualMachine:
             # Handle standard newlines
             fmt_str = fmt_str.replace("\\n", "\n")
             self.stdout.append(fmt_str)
+            self.stack.append(len(fmt_str))  # printf returns the number of characters written
             
         else:
             raise VMError(f"Hardware Fault at line {line}: Unknown Opcode '{opcode}'.")
