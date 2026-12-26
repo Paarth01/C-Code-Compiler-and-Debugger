@@ -13,6 +13,7 @@ import unittest
 from cli import MiniC_CLI
 from debugger import DebuggerCLI
 from exceptions import VMError
+from ir_generator import Instruction
 from test_programs import build, debug
 from virtual_machine import STACK_BASE, VirtualMachine
 
@@ -122,6 +123,25 @@ class TestFaults(unittest.TestCase):
                 again()
             self.assertIs(later.exception, first.exception)  # was "Math Error underflow Operator 'DIV'"
         self.assertEqual((vm.ip, vm.stack, vm.stdout), (ip, stack, ["before\n"]))
+
+    def test_a_python_error_in_the_vm_is_a_vm_error(self):
+        # An IndexError escaped the CLI debugger as a traceback, and the output before it was lost.
+        ir = [Instruction("LOAD_CONST", '"before\\n"'), Instruction("PRINT", 1), Instruction("POP"),
+              Instruction("PRINT", 0, line=3), Instruction("HALT")]  # printf with no format
+        vm = VirtualMachine(ir)
+        with self.assertRaisesRegex(VMError, r"^Runtime Error at line 3: internal error: IndexError") as first:
+            vm.execute()
+        with self.assertRaises(VMError) as later:
+            vm.step()
+        self.assertIs(later.exception, first.exception)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            dbg = DebuggerCLI(VirtualMachine(ir))
+            dbg.onecmd("run")
+            dbg.onecmd("step")
+        out = buf.getvalue()
+        self.assertLess(out.index("before"), out.index("VM Runtime Dump"))
+        self.assertEqual(out.count("internal error: IndexError"), 2)
 
     def test_debugger_repeats_the_fault(self):
         _, out = debug(DIV0, "run", "continue", "step")

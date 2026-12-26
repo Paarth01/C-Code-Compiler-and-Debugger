@@ -114,8 +114,11 @@ class VirtualMachine:
         if self.error is None:
             try:
                 return self._step()
-            except Exception as e:
+            except VMError as e:
                 self.error = e
+            except Exception as e:  # a VM bug or bad IR: report it like any runtime error, so every caller handles it
+                self.error = VMError(f"Runtime Error at line {self.instructions[self.ip].line}: internal error: {type(e).__name__}: {e}")
+                self.error.__cause__ = e
         raise self.error
 
     def _step(self) -> bool:
