@@ -107,15 +107,16 @@ def get_vm(session_id: str) -> VirtualMachine:
 
 
 def vm_state(vm: VirtualMachine, status: Optional[str] = None) -> dict:
-    halted = vm.ip >= len(vm.instructions)
+    halted = vm.ip >= len(vm.instructions) or vm.error is not None  # a faulted program cannot go on
     return {
-        "status": status or ("HALTED" if halted else "STEP"),
+        "status": status or ("ERROR" if vm.error else "HALTED" if halted else "STEP"),
         "ip": vm.ip,
         "stack": vm.stack,
         "memory": vm.current_memory,
         "physical_memory": {str(k): v for k, v in vm.memory.items()},
         "stdout": vm.stdout,
         "is_halted": halted,
+        "error": str(vm.error) if vm.error else None,
     }
 
 # ==========================================

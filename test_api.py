@@ -9,6 +9,7 @@ except ImportError:  # pragma: no cover
 
 LOOP = "int main() { int i = 0; while (1) { i = i + 1; } return 0; }"
 HELLO = 'int main() { printf("hi %d", 7); return 0; }'
+DIV0 = 'int main() { int z = 0; printf("before\\n"); printf("%d\\n", 10 / z); printf("after\\n"); return 0; }'
 
 
 @unittest.skipIf(api is None, "fastapi/httpx not installed")
@@ -79,6 +80,19 @@ class TestApi(unittest.TestCase):
             msg = ws.receive_json()
             self.assertEqual(msg["status"], "ERROR")
             self.assertIn("stopped after", msg["error"])
+
+    def test_a_faulted_session_reports_the_fault(self):
+        sid = self.start(DIV0)
+        with self.client.websocket_connect(f"/debug/ws/{sid}") as ws:
+            ws.receive_json()
+            for _ in range(2):
+                ws.send_json({"action": "continue"})
+                msg = ws.receive_json()
+                self.assertEqual(msg["status"], "ERROR")
+                self.assertIn("divide by explicit zero", msg["error"])  # the 2nd used to be a bogus underflow
+        state = self.client.get(f"/debug/state/{sid}").json()
+        self.assertEqual((state["status"], state["is_halted"]), ("ERROR", True))  # was STEP, not halted
+        self.assertIn("divide by explicit zero", state["error"])
 
     def test_debug_sessions_are_evicted(self):
         old = api.MAX_SESSIONS

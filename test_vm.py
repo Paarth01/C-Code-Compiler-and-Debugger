@@ -2,7 +2,7 @@
 import unittest
 
 from exceptions import VMError
-from test_programs import build
+from test_programs import build, debug
 from virtual_machine import VirtualMachine
 
 
@@ -52,6 +52,30 @@ class TestStackAndHeap(unittest.TestCase):
         vm = VirtualMachine(build("int main() { int a[1000000]; return 0; }"))  # stack starts at 1000, heap at 1,000,000
         with self.assertRaisesRegex(VMError, "stack overflow"):
             vm.execute()
+
+
+DIV0 = 'int main() { int z = 0; printf("before\\n"); printf("%d\\n", 10 / z); printf("after\\n"); return 0; }'
+
+
+class TestFaults(unittest.TestCase):
+    """After a runtime error the VM stayed 'runnable', and the next step re-ran the half-done instruction (bogus underflow)."""
+
+    def test_a_fault_is_sticky(self):
+        vm = VirtualMachine(build(DIV0))
+        with self.assertRaisesRegex(VMError, "divide by explicit zero") as first:
+            vm.execute()
+        ip, stack = vm.ip, list(vm.stack)
+        self.assertEqual(stack[-2:], [10, 0])  # the operands are still there to inspect
+        for again in (vm.step, vm.continue_execution):
+            with self.assertRaises(VMError) as later:
+                again()
+            self.assertIs(later.exception, first.exception)  # was "Math Error underflow Operator 'DIV'"
+        self.assertEqual((vm.ip, vm.stack, vm.stdout), (ip, stack, ["before\n"]))
+
+    def test_debugger_repeats_the_fault(self):
+        _, out = debug(DIV0, "run", "continue", "step")
+        self.assertEqual(out.count("divide by explicit zero"), 3)
+        self.assertNotIn("underflow", out)
 
 
 if __name__ == "__main__":

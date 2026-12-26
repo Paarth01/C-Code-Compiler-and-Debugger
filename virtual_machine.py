@@ -44,6 +44,7 @@ class VirtualMachine:
         self.trace_logs = []        
         self.breakpoints = set()
         self.stdout = []
+        self.error = None  # the first runtime error; the program is dead after it
 
 
     @property
@@ -103,6 +104,16 @@ class VirtualMachine:
         self.memory[addr] = val
 
     def step(self) -> bool:
+        """Run one instruction. After a runtime error every later step re-raises that error:
+        the faulting instruction may have half-run, so running on would report nonsense."""
+        if self.error is None:
+            try:
+                return self._step()
+            except Exception as e:
+                self.error = e
+        raise self.error
+
+    def _step(self) -> bool:
         if self.ip >= len(self.instructions):
             return False
             
@@ -216,17 +227,16 @@ class VirtualMachine:
         elif opcode in ("ADD", "SUB", "MUL", "DIV", "EQ", "LT", "GT", "NEQ", "LTE", "GTE"):
             if len(self.stack) < 2:
                 raise VMError(f"Runtime Error at line {line}: Math Error underflow Operator '{opcode}'.")
-                
+            if opcode == "DIV" and self.stack[-1] == 0:  # before popping, so the state shows the operands
+                raise VMError(f"Runtime Error at line {line}: Cannot divide by explicit zero bounds.")
+
             right = self.stack.pop()
             left = self.stack.pop()
-            
+
             if opcode == "ADD": self.stack.append(wrap32(left + right))
             elif opcode == "SUB": self.stack.append(wrap32(left - right))
             elif opcode == "MUL": self.stack.append(wrap32(left * right))
-            elif opcode == "DIV":
-                if right == 0:
-                    raise VMError(f"Runtime Error at line {line}: Cannot divide by explicit zero bounds.")
-                self.stack.append(c_div(left, right))
+            elif opcode == "DIV": self.stack.append(c_div(left, right))
             
             # Logic comparators natively wrap to integers simulating standard C environments natively 
             elif opcode == "EQ": self.stack.append(1 if left == right else 0)
