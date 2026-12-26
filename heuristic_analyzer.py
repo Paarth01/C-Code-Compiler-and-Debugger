@@ -20,16 +20,18 @@ from ast_nodes import (
 
 NO_ISSUES = ("No issues found by the rule-based checks (loops whose condition never changes, "
              "division by zero). They cover only these two patterns.")
-COMPOUND = (Block, IfStatement, WhileStatement, ForStatement, ContinueStatement)
+COMPOUND = (Block, IfStatement, WhileStatement, ForStatement)
 
 
-def walk(node):
-    """Yield node and every AST node below it."""
+def walk(node, into_loops=True):
+    """Yield node and every AST node below it. into_loops=False stops at nested loops, whose
+    break/continue are their own."""
     if isinstance(node, ASTNode):
         yield node
-        for value in vars(node).values():
-            for child in value if isinstance(value, list) else [value]:
-                yield from walk(child)
+        if into_loops or not isinstance(node, (WhileStatement, ForStatement)):
+            for value in vars(node).values():
+                for child in value if isinstance(value, list) else [value]:
+                    yield from walk(child, into_loops)
 
 
 def target_name(target):
@@ -161,7 +163,9 @@ class HeuristicAnalyzer:
         cond_vars = {n.name for n in walk(loop.condition) if isinstance(n, Identifier)}
         nodes = [n for p in parts for n in walk(p)] + list(walk(loop.condition))
         changed = {target_name(n.target) for n in nodes if isinstance(n, (Assignment, UpdateExpression))}
-        can_exit = any(isinstance(n, (BreakStatement, ReturnStatement)) for n in nodes)
+        own = [n for p in parts for n in walk(p, into_loops=False)]
+        can_exit = (any(isinstance(n, ReturnStatement) for n in nodes)
+                    or any(isinstance(n, BreakStatement) for n in own))
         calls = any(isinstance(n, FunctionCall) and n.name != 'printf' for n in nodes)
         if not cond_vars or cond_vars & (changed | self.address_taken) or can_exit or calls:
             return False
@@ -192,6 +196,8 @@ class HeuristicAnalyzer:
             return None, None
         if not (isinstance(body, Block) and body.statements) or isinstance(body.statements[-1], COMPOUND):
             return None, None
+        if any(isinstance(n, ContinueStatement) for n in walk(body, into_loops=False)):
+            return None, None  # a `continue` would skip a line added at the end of the body
         line_no = body.statements[-1].line
         text = self.lines[line_no - 1] if 1 <= line_no <= len(self.lines) else ''
         # Only when the last statement ends on its own line, so the new line lands inside the braces.

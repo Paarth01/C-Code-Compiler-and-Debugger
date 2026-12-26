@@ -46,6 +46,25 @@ class TestLoopRule(unittest.TestCase):
         src = "int main() { int x = 0; int y = 1; while (x < 3) { if (y) break; } return 0; }"
         self.assertEqual(check(src)[0], NO_ISSUES)
 
+    def test_break_of_an_inner_loop_does_not_end_the_outer_loop(self):
+        src = ("int main() {\n    int x = 0;\n    while (x < 3) {\n        while (1) { break; }\n"
+               "        printf(\"a\");\n    }\n    return 0;\n}")
+        msg, fixed = check(src)
+        self.assertIn("Possible infinite loop on line 3", msg)  # the inner break used to count
+        self.assertEqual(output(fixed), "aaa")
+
+    def test_return_inside_an_inner_loop_ends_the_outer_loop(self):
+        src = "int main() { int x = 0; while (x < 3) { while (1) { return 0; } } return 0; }"
+        self.assertEqual(check(src)[0], NO_ISSUES)
+
+    def test_no_edit_when_a_continue_would_skip_it(self):
+        for loop in ("while (i < 5) {", "for (k = 0; i < 5; k++) {"):
+            src = (f"int main() {{\n    int i = 0;\n    int k = 0;\n    {loop}\n"
+                   f"        if (i == 2) continue;\n        printf(\"a\");\n    }}\n    return 0;\n}}")
+            msg, fixed = check(src)
+            self.assertIn("Possible infinite loop on line 4", msg)
+            self.assertEqual(fixed, src)  # the added line came after the continue: still endless
+
     def test_for_loops_are_checked(self):
         src = "int main() { int j = 0; for (int i = 0; j < 3; i++) { printf(\"x\"); } return 0; }"
         self.assertIn("Possible infinite loop", check(src)[0])  # for loops were never visited
