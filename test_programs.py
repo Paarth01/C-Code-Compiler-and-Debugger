@@ -67,5 +67,34 @@ class TestStackDiscipline(unittest.TestCase):
         self.assertEqual(output('int main() { int n = printf("hello"); printf(" %d", n); return 0; }'), "hello 5")
 
 
+
+class TestScopes(unittest.TestCase):
+    """Assigning to a global inside a function used to create a new local instead."""
+
+    def test_function_writes_a_global(self):
+        src = "int g = 0; int setg() { g = 5; return 0; } int main() { setg(); printf(\"%d\", g); return 0; }"
+        self.assertEqual(output(src), "5")  # was "0"
+
+    def test_parameter_shadowing_a_global_leaves_the_global_alone(self):
+        src = "int x = 1; int f(int x) { x = x + 10; return x; } int main() { printf(\"%d %d\", f(5), x); return 0; }"
+        self.assertEqual(output(src), "15 1")
+
+    def test_local_declaration_shadowing_a_global_leaves_the_global_alone(self):
+        src = "int x = 1; int f() { int x = 3; x = 4; return x; } int main() { printf(\"%d %d\", f(), x); return 0; }"
+        self.assertEqual(output(src), "4 1")
+
+    def test_recursion_keeps_parameters_per_call(self):
+        src = """
+        int fact(int n) { if (n <= 1) return 1; return n * fact(n - 1); }
+        int fib(int n) { if (n < 2) return n; return fib(n - 1) + fib(n - 2); }
+        int main() { printf("%d %d", fact(5), fib(10)); return 0; }
+        """
+        self.assertEqual(output(src), "120 55")
+
+    def test_address_of_a_parameter(self):
+        src = "int f(int a) { int *p = &a; *p = 9; return a; } int main() { printf(\"%d\", f(1)); return 0; }"
+        self.assertEqual(output(src), "9")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -66,10 +66,16 @@ class VirtualMachine:
     def write_var(self, name: str, val: int):
         addr = None
         if self.call_stack:
-            if name not in self.call_stack[-1].env:
-                self.call_stack[-1].env[name] = self.next_stack_addr
+            frame_env = self.call_stack[-1].env
+            if name not in frame_env and name in self.global_env:
+                # Assigning to a global from inside a function writes the global, as in C.
+                # (Parameters and local declarations are always bound in the frame first.)
+                self.memory[self.global_env[name]] = val
+                return
+            if name not in frame_env:
+                frame_env[name] = self.next_stack_addr
                 self.next_stack_addr += 1
-            addr = self.call_stack[-1].env[name]
+            addr = frame_env[name]
         else:
             if name not in self.global_env:
                 self.global_env[name] = self.next_stack_addr

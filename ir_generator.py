@@ -169,7 +169,12 @@ class IRGenerator:
         
         # Prologue: Extract arguments off execution stack sequentially
         # Because stack pops LIFO, we pull parameters back-to-front
+        # Each parameter is bound in the callee's frame before the argument is stored, so a
+        # parameter that shadows a global never writes the global.
         for p_type, p_name in reversed(node.params):
+            self.emit("LOAD_CONST", 1, node.line)
+            self.emit("ALLOC_VAR", line=node.line)
+            self.emit("BIND_VAR", p_name, node.line)
             self.emit("STORE", p_name, node.line)
             
         # Compile body logic. Falling off the end returns 0, so every call pushes exactly
