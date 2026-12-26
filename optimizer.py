@@ -9,7 +9,7 @@ Future Extensibility Hooks:
 """
 
 from ast_nodes import Program, VarDeclaration, Assignment, BinaryOp, Literal, Identifier, ASTNode
-from virtual_machine import c_div
+from virtual_machine import c_div, wrap32
 
 class ConstantFolder:
     """AST Traverse pass mathematically trimming pre-computable literals prior to IR scaling."""
@@ -49,9 +49,9 @@ class ConstantFolder:
             try:
                 left_val = int(node.left.value)
                 right_val = int(node.right.value)
-                if node.op == '+': return Literal(str(left_val + right_val), line=node.line)
-                elif node.op == '-': return Literal(str(left_val - right_val), line=node.line)
-                elif node.op == '*': return Literal(str(left_val * right_val), line=node.line)
+                if node.op == '+': return Literal(str(wrap32(left_val + right_val)), line=node.line)
+                elif node.op == '-': return Literal(str(wrap32(left_val - right_val)), line=node.line)
+                elif node.op == '*': return Literal(str(wrap32(left_val * right_val)), line=node.line)
                 elif node.op == '/':
                     if right_val != 0:
                         return Literal(str(c_div(left_val, right_val)), line=node.line)

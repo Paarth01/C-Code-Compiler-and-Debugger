@@ -205,5 +205,29 @@ class TestStepLimit(unittest.TestCase):
         self.assertIn("stopped after 1000000 steps", out)
 
 
+class TestInt32(unittest.TestCase):
+    """ints were unbounded Python ints: no C wrap-around, and a squaring loop made single steps take minutes."""
+
+    def test_arithmetic_wraps_like_gcc(self):
+        src = """
+        int main() {
+            int big = 2147483647; int x = 4294967295; int m = 0 - 2147483647 - 1;
+            int i = 0; int v = 3;
+            while (i < 40) { v = v * v + 1; i++; }
+            printf("%d %d %d %d %d %d", big + 1, x, m / (0 - 1), 65536 * 65536, 2147483647 + 1, v);
+            return 0;
+        }
+        """
+        # gcc 6.3 -O0 on x86 prints the same (m / -1 traps there; Mini C wraps it).
+        self.assertEqual(output(src).split(), ["-2147483648", "-1", "-2147483648", "0", "-2147483648", "833855397"])
+
+    def test_squaring_loop_finishes_quickly(self):
+        import time
+        start = time.time()
+        vm = run("int main() { int v = 3; int i = 0; while (i < 200) { v = v * v; i++; } return 0; }")
+        self.assertLess(time.time() - start, 5)
+        self.assertEqual(vm.stack, [])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -2,10 +2,15 @@ from typing import List
 from ir_generator import Instruction
 from exceptions import VMError
 
+def wrap32(v: int) -> int:
+    """Reduce to a signed 32-bit int, as gcc does for int. Also keeps every value (and step) small."""
+    return ((v + 2**31) & 0xFFFFFFFF) - 2**31
+
+
 def c_div(left: int, right: int) -> int:
     """Integer division truncating toward zero, as in C (Python's // rounds toward -inf)."""
     q = abs(left) // abs(right)
-    return q if (left < 0) == (right < 0) else -q
+    return wrap32(q if (left < 0) == (right < 0) else -q)
 
 
 class CallFrame:
@@ -137,7 +142,7 @@ class VirtualMachine:
 
         elif opcode == "LOAD_CONST":
             try:
-                self.stack.append(int(operand))
+                self.stack.append(wrap32(int(operand)))
             except ValueError:
                 self.stack.append(operand)
             
@@ -194,7 +199,7 @@ class VirtualMachine:
                  raise VMError(f"Runtime Error at line {line}: missing address for UPDATE")
             addr = self.stack.pop()
             old_val = self.memory.get(addr, 0)
-            new_val = old_val + int(operand)
+            new_val = wrap32(old_val + int(operand))
             self.memory[addr] = new_val
             if opcode == "UPDATE_PREFIX":
                 self.stack.append(new_val)
@@ -209,9 +214,9 @@ class VirtualMachine:
             right = self.stack.pop()
             left = self.stack.pop()
             
-            if opcode == "ADD": self.stack.append(left + right)
-            elif opcode == "SUB": self.stack.append(left - right)
-            elif opcode == "MUL": self.stack.append(left * right)
+            if opcode == "ADD": self.stack.append(wrap32(left + right))
+            elif opcode == "SUB": self.stack.append(wrap32(left - right))
+            elif opcode == "MUL": self.stack.append(wrap32(left * right))
             elif opcode == "DIV":
                 if right == 0:
                     raise VMError(f"Runtime Error at line {line}: Cannot divide by explicit zero bounds.")
