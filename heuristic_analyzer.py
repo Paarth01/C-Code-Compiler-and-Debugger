@@ -1,190 +1,219 @@
-import copy
+"""
+Rule-based checks behind the IDE's "Check Code" button. Not AI: two AST rules.
+
+1. A while/for loop whose condition variables are never changed in the loop.
+2. A division whose divisor is the constant 0, or a variable that still holds a literal 0.
+
+analyze() returns (explanation, fixed_code). fixed_code is the source with one suggested
+edit, or the source unchanged when no edit can be placed safely.
+"""
+import re
+
 from lexer import Lexer
 from mini_parser import Parser
-from exceptions import CompilerError
 from ast_nodes import (
-    Program, Block, WhileStatement, IfStatement, BinaryOp, UnaryOp,
-    VarDeclaration, Assignment, Identifier, Literal, FunctionDeclaration,
-    ReturnStatement, FunctionCall, StructDeclaration, StructAccess, ArrayAccess, ASTNode
+    ASTNode, Program, Block, IfStatement, WhileStatement, ForStatement, BreakStatement,
+    ContinueStatement, ReturnStatement, VarDeclaration, Assignment, UpdateExpression,
+    UnaryOp, BinaryOp, Identifier, Literal, ArrayAccess, StructAccess, FunctionCall,
+    FunctionDeclaration,
 )
+
+NO_ISSUES = ("No issues found by the rule-based checks (loops whose condition never changes, "
+             "division by zero). They cover only these two patterns.")
+COMPOUND = (Block, IfStatement, WhileStatement, ForStatement, ContinueStatement)
+
+
+def walk(node):
+    """Yield node and every AST node below it."""
+    if isinstance(node, ASTNode):
+        yield node
+        for value in vars(node).values():
+            for child in value if isinstance(value, list) else [value]:
+                yield from walk(child)
+
+
+def target_name(target):
+    """`x`, `x[i]`, `x.f`, `x->f` and `*x` all name x."""
+    while isinstance(target, (ArrayAccess, StructAccess, UnaryOp)):
+        if isinstance(target, ArrayAccess):
+            target = target.array_node
+        elif isinstance(target, StructAccess):
+            target = target.object_node
+        else:
+            target = target.right
+    return target.name if isinstance(target, Identifier) else None
+
 
 class HeuristicAnalyzer:
     def __init__(self, source_code: str):
         self.source_code = source_code
         self.lines = source_code.split('\n')
-        self.known_values = {}
-        self.explanation = "The code looks logically sound! I ran my heuristic analysis and no obvious infinite loops or dynamic arithmetic hazards were detected."
+        self.explanation = NO_ISSUES
         self.fixed_code = source_code
         self.issue_found = False
+        self.known_zero = {}       # variable -> line of the `x = 0` that is still in effect
+        self.address_taken = set() # variables that may change through a pointer
+        self.globals = set()
 
     def analyze(self):
         try:
-            lexer = Lexer(self.source_code)
-            tokens = lexer.tokenize()
-            parser = Parser(tokens)
-            ast = parser.parse_program()
+            ast = Parser(Lexer(self.source_code).tokenize()).parse_program()
+            self.address_taken = {target_name(n.right) for n in walk(ast)
+                                  if isinstance(n, UnaryOp) and n.op == '&'}
             self.visit(ast)
         except Exception as e:
-            # If the code can't even compile partially, just return generic
-            # or could return a syntax explanation!
-            pass
-            
+            return f"Could not run the checks: {e}", self.source_code
         return self.explanation, self.fixed_code
 
-    def get_identifiers(self, node) -> set:
-        idents = set()
-        if isinstance(node, Identifier):
-            idents.add(node.name)
-        elif isinstance(node, BinaryOp):
-            idents.update(self.get_identifiers(node.left))
-            idents.update(self.get_identifiers(node.right))
-        elif isinstance(node, UnaryOp):
-            idents.update(self.get_identifiers(node.right))
-        elif isinstance(node, ArrayAccess):
-            idents.update(self.get_identifiers(node.array_node))
-            idents.update(self.get_identifiers(node.index_node))
-        elif isinstance(node, StructAccess):
-            idents.update(self.get_identifiers(node.object_node))
-        return idents
+    # --- reporting -----------------------------------------------------------------
 
-    def _extract_assign_target_name(self, target: ASTNode):
-        if isinstance(target, Identifier):
-            return target.name
-        elif isinstance(target, ArrayAccess):
-            return self._extract_assign_target_name(target.array_node)
-        elif isinstance(target, StructAccess):
-            return self._extract_assign_target_name(target.object_node)
-        elif isinstance(target, UnaryOp) and target.op == '*':
-            return self._extract_assign_target_name(target.right)
-        return None
+    def _report(self, explanation, line_no=None, pattern=None, replacement=None):
+        self.issue_found = True
+        self.explanation = explanation
+        if pattern and line_no and 1 <= line_no <= len(self.lines):
+            old = self.lines[line_no - 1]
+            new = re.sub(pattern, replacement, old, count=1)
+            if new != old:
+                self.lines[line_no - 1] = new
+                self.fixed_code = '\n'.join(self.lines)
+                self.explanation += f" Suggested change on line {line_no}: `{new.strip()}`."
 
-    def get_assignments(self, node) -> set:
-        assigns = set()
-        if isinstance(node, Assignment):
-            name = self._extract_assign_target_name(node.target)
-            if name: assigns.add(name)
-        elif isinstance(node, Block):
-            for stmt in node.statements:
-                assigns.update(self.get_assignments(stmt))
-        elif isinstance(node, IfStatement):
-            assigns.update(self.get_assignments(node.then_branch))
-            if node.else_branch:
-                assigns.update(self.get_assignments(node.else_branch))
-        elif isinstance(node, WhileStatement):
-            assigns.update(self.get_assignments(node.body))
-        return assigns
+    # --- traversal -----------------------------------------------------------------
 
     def visit(self, node):
-        if self.issue_found or not node:
+        if self.issue_found or not isinstance(node, ASTNode):
             return
-
-        node_type = type(node).__name__
-        method = getattr(self, f"visit_{node_type}", self.generic_visit)
-        method(node)
+        getattr(self, f"visit_{type(node).__name__}", self.generic_visit)(node)
 
     def generic_visit(self, node):
-        pass
+        for value in vars(node).values():
+            for child in value if isinstance(value, list) else [value]:
+                self.visit(child)
 
     def visit_Program(self, node: Program):
-        for stmt in node.statements:
-            self.visit(stmt)
+        self.globals = {s.var_name for s in node.statements if isinstance(s, VarDeclaration)}
+        self.generic_visit(node)
 
-    def visit_Block(self, node: Block):
-        for stmt in node.statements:
-            self.visit(stmt)
+    def visit_FunctionDeclaration(self, node: FunctionDeclaration):
+        self.known_zero = {}  # values from other functions (or globals set elsewhere) don't carry over
+        self.visit(node.body)
+
+    def _set(self, name, value, line):
+        if name is None:
+            return
+        if isinstance(value, Literal) and value.value == '0' and name not in self.address_taken:
+            self.known_zero[name] = line
+        else:
+            self.known_zero.pop(name, None)
 
     def visit_VarDeclaration(self, node: VarDeclaration):
-        if isinstance(node.value, Literal):
-            self.known_values[node.var_name] = node.value.value
         self.visit(node.value)
+        self._set(node.var_name, node.value, node.line)
 
     def visit_Assignment(self, node: Assignment):
-        target_name = self._extract_assign_target_name(node.target)
-        if target_name:
-            if isinstance(node.value, Literal):
-                self.known_values[target_name] = node.value.value
-            else:
-                if target_name in self.known_values:
-                    del self.known_values[target_name]
         self.visit(node.value)
         self.visit(node.target)
+        plain = isinstance(node.target, Identifier)
+        self._set(target_name(node.target), node.value if plain else None, node.line)
 
-    def visit_UnaryOp(self, node: UnaryOp):
-        self.visit(node.right)
-        
-    def visit_ArrayAccess(self, node: ArrayAccess):
-        self.visit(node.array_node)
-        self.visit(node.index_node)
-        
-    def visit_StructAccess(self, node: StructAccess):
-        self.visit(node.object_node)
-        
-    def visit_StructDeclaration(self, node: StructDeclaration):
-        pass
+    def visit_UpdateExpression(self, node: UpdateExpression):
+        self.visit(node.target)
+        self.known_zero.pop(target_name(node.target), None)
+
+    def visit_FunctionCall(self, node: FunctionCall):
+        self.generic_visit(node)
+        if node.name != 'printf':  # a call may change any global
+            for g in self.globals:
+                self.known_zero.pop(g, None)
+
+    def _keep_unchanged(self, *states):
+        """After a branch or loop, keep only zeros that every path left untouched."""
+        self.known_zero = {k: v for k, v in states[0].items() if all(s.get(k) == v for s in states[1:])}
 
     def visit_IfStatement(self, node: IfStatement):
         self.visit(node.condition)
+        before = dict(self.known_zero)
         self.visit(node.then_branch)
-        if node.else_branch:
-            self.visit(node.else_branch)
+        after_then, self.known_zero = self.known_zero, dict(before)
+        self.visit(node.else_branch)
+        self._keep_unchanged(before, after_then, self.known_zero)
 
     def visit_WhileStatement(self, node: WhileStatement):
-        cond_vars = self.get_identifiers(node.condition)
-        body_assigns = self.get_assignments(node.body)
-
-        # Check for Infinite Loop
-        if cond_vars and not any(v in body_assigns for v in cond_vars):
-            self.issue_found = True
-            target_var = list(cond_vars)[0]
-            
-            if len(node.body.statements) > 0:
-                last_line = node.body.statements[-1].line 
-                indent = "    "
-                self.lines.insert(last_line, f"{indent}{target_var} = {target_var} + 1;")
-                self.fixed_code = '\n'.join(self.lines)
-                
-                self.explanation = f"I detected a critical Infinite Loop! The variable '{target_var}' is bounded in the condition but never modified inside the loop body mathematically. I forcefully injected an assignment to ensure dynamic termination natively."
-            return
-
         self.visit(node.condition)
-        self.visit(node.body)
+        if not self._infinite_loop(node, [node.body]):
+            self._visit_loop(node.body)
+
+    def visit_ForStatement(self, node: ForStatement):
+        self.visit(node.init)
+        self.visit(node.condition)
+        if node.condition is None or not self._infinite_loop(node, [node.body, node.update]):
+            self._visit_loop(node.body, node.update)
+
+    def _visit_loop(self, *parts):
+        before = dict(self.known_zero)
+        for p in parts:
+            self.visit(p)
+        self._keep_unchanged(before, self.known_zero)  # the loop may run zero times
+
+    # --- rule 1: loop condition never changes ---------------------------------------
+
+    def _infinite_loop(self, loop, parts) -> bool:
+        cond_vars = {n.name for n in walk(loop.condition) if isinstance(n, Identifier)}
+        nodes = [n for p in parts for n in walk(p)] + list(walk(loop.condition))
+        changed = {target_name(n.target) for n in nodes if isinstance(n, (Assignment, UpdateExpression))}
+        can_exit = any(isinstance(n, (BreakStatement, ReturnStatement)) for n in nodes)
+        calls = any(isinstance(n, FunctionCall) and n.name != 'printf' for n in nodes)
+        if not cond_vars or cond_vars & (changed | self.address_taken) or can_exit or calls:
+            return False
+
+        names = ", ".join(f"'{v}'" for v in sorted(cond_vars))
+        msg = (f"Possible infinite loop on line {loop.line}: the condition uses {names}, "
+               f"but nothing in the loop changes {'it' if len(cond_vars) == 1 else 'them'}.")
+        line_no, edit = self._loop_fix(loop)
+        if edit:
+            self.lines.insert(line_no, edit)
+            self.fixed_code = '\n'.join(self.lines)
+            msg += f" Suggested change: add `{edit.strip()}` at the end of the loop body (line {line_no + 1})."
+        self._report(msg)
+        return True
+
+    def _loop_fix(self, loop):
+        """A `x = x + 1;` (or - 1) line that moves `x < n` / `x > n` toward false, placed as the
+        body's last statement. None when the direction or a safe position is unclear."""
+        cond, body = loop.condition, loop.body
+        if not (isinstance(cond, BinaryOp) and cond.op in ('<', '<=', '>', '>=')):
+            return None, None
+        up = cond.op in ('<', '<=')
+        if isinstance(cond.left, Identifier):
+            var, sign = cond.left.name, '+' if up else '-'
+        elif isinstance(cond.right, Identifier):
+            var, sign = cond.right.name, '-' if up else '+'
+        else:
+            return None, None
+        if not (isinstance(body, Block) and body.statements) or isinstance(body.statements[-1], COMPOUND):
+            return None, None
+        line_no = body.statements[-1].line
+        text = self.lines[line_no - 1] if 1 <= line_no <= len(self.lines) else ''
+        # Only when the last statement ends on its own line, so the new line lands inside the braces.
+        if not text.rstrip().endswith(';') or '{' in text or '}' in text:
+            return None, None
+        indent = text[:len(text) - len(text.lstrip())]
+        return line_no, f"{indent}{var} = {var} {sign} 1;"
+
+    # --- rule 2: division by zero ---------------------------------------------------
 
     def visit_BinaryOp(self, node: BinaryOp):
-        if node.op == '/':
-            zero_found = False
-            buggy_name = None
-            if isinstance(node.right, Literal) and node.right.value == '0':
-                zero_found = True
-            elif isinstance(node.right, Identifier) and self.known_values.get(node.right.name) == '0':
-                zero_found = True
-                buggy_name = node.right.name
-            
-            if zero_found:
-                self.issue_found = True
-                line_idx = node.line - 1
-                
-                if buggy_name:
-                    for i, l in enumerate(self.lines):
-                        if buggy_name in l and "0" in l and "=" in l:
-                            self.lines[i] = l.replace("0", "1")
-                            break
-                    self.fixed_code = '\n'.join(self.lines)
-                    self.explanation = f"I detected an Arithmetic Division Bypass! The variable '{buggy_name}' resolves logically to 0 during evaluation, which triggers a mathematical exception. I modified the static assignment variable boundary to 1."
-                else:
-                    self.lines[line_idx] = self.lines[line_idx].replace("0", "1")
-                    self.fixed_code = '\n'.join(self.lines)
-                    self.explanation = "I detected an Arithmetic Division by Zero inline. I securely modified the static denominator literal evaluating identically into 1 implicitly."
-                return
-
         self.visit(node.left)
         self.visit(node.right)
-
-    def visit_FunctionDeclaration(self, node: FunctionDeclaration):
-        self.visit(node.body)
-
-    def visit_FunctionCall(self, node: FunctionCall):
-        for a in node.args:
-            self.visit(a)
-
-    def visit_ReturnStatement(self, node: ReturnStatement):
-        self.visit(node.value)
+        if node.op != '/' or self.issue_found:
+            return
+        right = node.right
+        if isinstance(right, Literal) and right.value == '0':
+            self._report(f"Division by zero on line {node.line}: the divisor is the constant 0.",
+                         node.line, r'/\s*0\b', '/ 1')
+        elif isinstance(right, Identifier) and right.name in self.known_zero:
+            set_on = self.known_zero[right.name]
+            name = re.escape(right.name)
+            self._report(f"Possible division by zero on line {node.line}: '{right.name}' still holds "
+                         f"the 0 assigned on line {set_on}.",
+                         set_on, rf'\b{name}\s*=\s*0\b', f'{right.name} = 1')

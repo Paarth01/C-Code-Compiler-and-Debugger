@@ -1,0 +1,87 @@
+"""Tests for the rule-based checks in heuristic_analyzer.py. Each names the bug it guards."""
+import unittest
+
+from heuristic_analyzer import NO_ISSUES, HeuristicAnalyzer
+from test_programs import output
+
+
+def check(src: str):
+    return HeuristicAnalyzer(src).analyze()
+
+
+class TestDivisionRule(unittest.TestCase):
+    def test_literal_zero_fix_touches_only_the_divisor(self):
+        msg, fixed = check("int main() {\n    int z = 10 / 0;\n    return z;\n}")
+        self.assertIn("Division by zero on line 2", msg)
+        self.assertIn("    int z = 10 / 1;", fixed)  # was "int z = 11 / 1;"
+
+    def test_variable_zero_fix_edits_the_assignment(self):
+        src = "int main() {\n    int d10 = 0;\n    int x = 100 / d10;\n    return x;\n}"
+        msg, fixed = check(src)
+        self.assertIn("'d10' still holds the 0 assigned on line 2", msg)
+        self.assertIn("    int d10 = 1;", fixed)  # was "int d11 = 1;"
+        self.assertIn("    int x = 100 / d10;", fixed)
+
+    def test_zero_from_the_other_branch_is_ignored(self):
+        src = "int main() { int c = 1; int x = 0; int d; if (c) d = 0; else x = 10 / d; return x; }"
+        self.assertEqual(check(src)[0], NO_ISSUES)
+
+    def test_zero_does_not_leak_into_another_function(self):
+        src = "int f() { int d = 0; return d; } int g(int d) { return 10 / d; } int main() { return g(2); }"
+        self.assertEqual(check(src)[0], NO_ISSUES)
+
+    def test_incremented_variable_is_no_longer_zero(self):
+        self.assertEqual(check("int main() { int d = 0; d++; return 10 / d; }")[0], NO_ISSUES)
+
+
+class TestLoopRule(unittest.TestCase):
+    def test_increment_counts_as_a_change(self):
+        self.assertEqual(check("int main() { int i = 0; while (i < 3) { i++; } return 0; }")[0], NO_ISSUES)
+
+    def test_change_through_a_pointer_counts(self):
+        src = "int main() { int i = 0; int *p = &i; while (i < 3) { *p = *p + 1; } return 0; }"
+        self.assertEqual(check(src)[0], NO_ISSUES)
+
+    def test_loop_that_can_break_is_not_flagged(self):
+        src = "int main() { int x = 0; int y = 1; while (x < 3) { if (y) break; } return 0; }"
+        self.assertEqual(check(src)[0], NO_ISSUES)
+
+    def test_for_loops_are_checked(self):
+        src = "int main() { int j = 0; for (int i = 0; j < 3; i++) { printf(\"x\"); } return 0; }"
+        self.assertIn("Possible infinite loop", check(src)[0])  # for loops were never visited
+
+    def test_body_without_braces_is_reported_without_an_edit(self):
+        src = "int main() { int x = 0; while (x < 3) printf(\"a\"); return 0; }"
+        msg, fixed = check(src)  # used to crash inside the checker and report "looks sound"
+        self.assertIn("Possible infinite loop", msg)
+        self.assertEqual(fixed, src)
+
+    def test_single_line_loop_is_not_edited_outside_its_braces(self):
+        src = "int main() {\n    int i = 0;\n    while (i < 3) { printf(\"a\"); }\n    return 0;\n}"
+        msg, fixed = check(src)
+        self.assertIn("Possible infinite loop on line 3", msg)
+        self.assertEqual(fixed, src)
+
+    def test_suggested_fix_compiles_and_terminates(self):
+        src = "int main() {\n    int i = 0;\n    while (i < 3) {\n        printf(\"a\");\n    }\n    return 0;\n}"
+        msg, fixed = check(src)
+        self.assertIn("`i = i + 1;`", msg)
+        self.assertEqual(fixed.split("\n")[4], "        i = i + 1;")
+        self.assertEqual(output(fixed), "aaa")
+
+    def test_counting_down_suggests_a_decrement(self):
+        src = "int main() {\n    int n = 2;\n    while (n > 0) {\n        printf(\"b\");\n    }\n    return 0;\n}"
+        msg, fixed = check(src)
+        self.assertIn("n = n - 1;", fixed)  # was always "+ 1", which never ends this loop
+        self.assertEqual(output(fixed), "bb")
+
+
+class TestErrors(unittest.TestCase):
+    def test_unparsable_source_is_not_called_sound(self):
+        msg, fixed = check("int main( {")
+        self.assertTrue(msg.startswith("Could not run the checks"))
+        self.assertEqual(fixed, "int main( {")
+
+
+if __name__ == "__main__":
+    unittest.main()

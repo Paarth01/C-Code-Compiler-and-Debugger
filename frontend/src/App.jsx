@@ -65,15 +65,15 @@ function App() {
   const handleAutoDebug = async () => {
     clearLogs();
     try {
-      addLog("Initializing Auto Debugger Analysis...", 'info');
-      const res = await fetch(`${API_BASE}/debug/ai-analyze`, {
+      addLog("Running rule-based checks...", 'info');
+      const res = await fetch(`${API_BASE}/debug/check`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ source_code: code })
       });
       const data = await res.json();
       
-      addLog(`[AI Analysis]: ${data.explanation}`, 'warning');
+      addLog(`[Checks]: ${data.explanation}`, 'warning');
       setFixedCode(data.fixed_code);
       
     } catch (err) {
@@ -277,7 +277,7 @@ function App() {
       <div className="glass-panel toolbar">
         <div className="brand">
           <div className="brand-dot"></div>
-          AI-Powered C IDE
+          Mini C IDE
         </div>
         <div className="controls">
           <button className="btn-secondary" onClick={handleCompile} disabled={sessionId !== null}>
@@ -292,7 +292,7 @@ function App() {
                 <Bug size={16} /> Debug
               </button>
               <button className="btn-secondary" style={{borderColor: '#8b5cf6', color: '#8b5cf6'}} onClick={handleAutoDebug}>
-                <Wand2 size={16} /> Auto Debug
+                <Wand2 size={16} /> Check Code
               </button>
             </>
           ) : (
@@ -346,10 +346,10 @@ function App() {
               <div style={{ flex: 1, minWidth: 0, borderLeft: '1px solid var(--glass-border)', display: 'flex', flexDirection: 'column' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 16px', background: 'rgba(0,0,0,0.2)', borderBottom: '1px solid var(--glass-border)' }}>
                   <span style={{color: 'var(--success)', fontSize: '0.9rem', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '6px'}}>
-                    <Wand2 size={16} /> AI Suggested Fix
+                    <Wand2 size={16} /> Suggested Fix
                   </span>
                   <div style={{ display: 'flex', gap: '8px' }}>
-                    <button className="btn-success" style={{padding: '6px 12px', fontSize: '0.8rem'}} onClick={() => { setCode(fixedCode); setFixedCode(null); addLog("Applied AI logical fix", "success"); }}>Apply Fix</button>
+                    <button className="btn-success" style={{padding: '6px 12px', fontSize: '0.8rem'}} onClick={() => { setCode(fixedCode); setFixedCode(null); addLog("Applied suggested fix", "success"); }}>Apply Fix</button>
                     <button className="btn-secondary" style={{padding: '6px 12px', fontSize: '0.8rem'}} onClick={() => setFixedCode(null)}>Dismiss</button>
                   </div>
                 </div>

@@ -302,8 +302,9 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
         print(f"WebSocket error: {e}")
         await websocket.close()
 
-@app.post("/debug/ai-analyze")
-def debug_ai_analyze(payload: CodePayload):
+@app.post("/debug/check")
+def debug_check(payload: CodePayload):
+    """Rule-based checks (heuristic_analyzer.py): unchanging loop conditions, division by zero."""
     analyzer = HeuristicAnalyzer(payload.source_code)
     explanation, fixed_code = analyzer.analyze()
     return {
