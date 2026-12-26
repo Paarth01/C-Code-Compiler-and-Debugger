@@ -316,5 +316,33 @@ class TestFinalReview(unittest.TestCase):
             self.assertIn("Possible division by zero on line", msg)  # was missed: the leaving branch's state counted
             self.assertEqual(output(fixed), "10")
 
+class TestLoopExits(unittest.TestCase):
+    """break and continue send their state to different places: after the loop, and to the update."""
+
+    def prog(self, decls, loop, tail=""):
+        return f"int main() {{\n    {decls}\n    int i;\n    {loop}\n    {tail}\n    return 0;\n}}"
+
+    def test_a_break_or_return_guard_still_covers_the_for_update(self):
+        for body, want in (("{ if (d == 0) break; }", "0"), ("{ if (d == 0) return 0; }", "")):
+            src = self.prog("int d = 0;", f"for (i = 0; i < 3; i = i + 10 / d) {body}",
+                            'printf("%d", i);' if want else "")
+            self.assertEqual(check(src)[0], NO_ISSUES)  # the update never runs with d == 0
+            self.assertEqual(output(src), want)
+
+    def test_a_zero_set_in_the_body_reaches_the_for_update(self):
+        for cond in ("d != 0 && i < 3", "d && i < 3"):
+            src = self.prog("int d = 5;", f"for (i = 0; {cond}; i = i + 10 / d) {{ d = 0; }}")
+            self.assertIn("'d' still holds the 0 assigned on line 4", check(src)[0])  # the test guarded d before
+
+    def test_the_state_at_a_break_reaches_the_code_after_the_loop(self):
+        for decls, loop, want in (
+                ("int d = 0;", "for (i = 1; i < 10; i++) { if (i == 3) { d = d + i; break; } }", "33"),
+                ("int d = 0; i = 0;", "while (i < 10) { i++; if (i == 4) { d = i; break; } }", "25"),
+                ("int d = 0;", "for (i = 1; i < 3; i++) { if (i == 2) { d = 5; continue; } }", "20")):
+            src = self.prog(decls.replace(" i = 0;", ""), loop.replace("while", "i = 0; while"), 'printf("%d", 100 / d);')
+            self.assertEqual(check(src)[0], NO_ISSUES)
+            self.assertEqual(output(src), want)
+
+
 if __name__ == "__main__":
     unittest.main()

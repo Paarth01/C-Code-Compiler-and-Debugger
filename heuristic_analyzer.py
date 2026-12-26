@@ -121,6 +121,7 @@ class HeuristicAnalyzer:
         self.globals = set()       # globals a call may change
         self.const_zero = {}       # global -> line of its `= 0`, for globals nothing ever changes
         self.scopes = [{}]         # per open scope: name declared in it -> its outer (known_zero line, guarded)
+        self.loop_exits = []       # per enclosing loop: the (guarded, known_zero) at each break / continue
 
     def analyze(self):
         try:
@@ -249,8 +250,8 @@ class HeuristicAnalyzer:
     def _visit_guarded(self, nonzero, *parts):
         """Visit parts that run only where the variables in nonzero cannot be 0."""
         saved = self.guarded
-        for p in parts:  # reset per part: `if (d == 0) continue;` in a body does not guard the for-update
-            self.guarded = saved | nonzero
+        self.guarded = saved | nonzero
+        for p in parts:
             self.visit(p)
         self.guarded = saved
 
@@ -281,6 +282,14 @@ class HeuristicAnalyzer:
         if not self._infinite_loop(node, [node.body]):
             self._visit_loop(node.condition, node.body)
 
+    def visit_BreakStatement(self, node: BreakStatement):
+        if self.loop_exits:  # this state reaches the code after the loop
+            self.loop_exits[-1]['break'].append((self.guarded, dict(self.known_zero)))
+
+    def visit_ContinueStatement(self, node: ContinueStatement):
+        if self.loop_exits:  # this state reaches the for-update and the next test
+            self.loop_exits[-1]['continue'].append((self.guarded, dict(self.known_zero)))
+
     def visit_ForStatement(self, node: ForStatement):
         with self._scope():  # a declaration in the init ends with the loop
             self.visit(node.init)
@@ -288,10 +297,19 @@ class HeuristicAnalyzer:
             if node.condition is None or not self._infinite_loop(node, [node.body, node.update]):
                 self._visit_loop(node.condition, node.body, node.update)
 
-    def _visit_loop(self, condition, *parts):
-        before = dict(self.known_zero)
-        self._visit_guarded(nonzero_when(condition, True), *parts)
-        self._keep_unchanged(before, self.known_zero)  # the loop may run zero times
+    def _visit_loop(self, condition, body, update=None):
+        before, saved = dict(self.known_zero), self.guarded
+        self.guarded = saved | nonzero_when(condition, True)
+        self.loop_exits.append({'break': [], 'continue': []})
+        self.visit(body)
+        exits = self.loop_exits.pop()
+        for guarded, zeros in exits['continue']:  # the update also runs after each `continue`
+            self.guarded = self.guarded & guarded
+            self._keep_unchanged(self.known_zero, zeros)
+        self.visit(update)
+        self.guarded = saved
+        # after the loop: it ran zero times, or ended at the test, or left through a `break`
+        self._keep_unchanged(before, self.known_zero, *(zeros for _, zeros in exits['break']))
 
     # --- rule 1: loop condition never changes ---------------------------------------
 
