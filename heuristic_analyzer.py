@@ -207,7 +207,10 @@ class HeuristicAnalyzer:
         can_exit = (any(isinstance(n, ReturnStatement) for n in nodes)
                     or any(isinstance(n, BreakStatement) for n in own))
         calls = any(isinstance(n, FunctionCall) and n.name != 'printf' for n in nodes)
-        if not cond_vars or cond_vars & (changed | self.address_taken) or can_exit or calls:
+        # memory read through *p, a[i], s.f or p->f can be changed through another name for it
+        indirect = any(isinstance(n, (ArrayAccess, StructAccess)) or (isinstance(n, UnaryOp) and n.op == '*')
+                       for n in walk(loop.condition))
+        if not cond_vars or cond_vars & (changed | self.address_taken) or can_exit or calls or indirect:
             return False
 
         listed = ", ".join(f"'{v}'" for v in sorted(cond_vars))

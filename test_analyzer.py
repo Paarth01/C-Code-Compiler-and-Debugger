@@ -100,6 +100,20 @@ class TestLoopRule(unittest.TestCase):
         src = "int main() { int i = 0; int *p = &i; while (i < 3) { *p = *p + 1; } return 0; }"
         self.assertEqual(check(src)[0], NO_ISSUES)
 
+    def test_condition_read_through_memory_may_change_through_an_alias(self):
+        for src in ("int main() { int a[2]; int *p = a; a[0] = 0; while (a[0] < 3) { *p = *p + 1; } "
+                    "printf(\"%d\", a[0]); return 0; }",
+                    "int main() { int *p = malloc(4); *p = 0; int *q = p; while (*p < 3) { *q = *q + 1; } "
+                    "printf(\"%d\", *p); return 0; }",
+                    "int bump(int *a, int *b) { while (*a < 3) { *b = *b + 1; } return *a; } "
+                    "int main() { int x = 0; printf(\"%d\", bump(&x, &x)); return 0; }"):
+            self.assertEqual(check(src)[0], NO_ISSUES)
+            self.assertEqual(output(src), "3")
+
+    def test_pointer_compared_directly_is_still_checked(self):
+        src = "int main() { int *p = malloc(4); while (p != 0) { printf(\"x\"); } return 0; }"
+        self.assertIn("Possible infinite loop", check(src)[0])  # only `&p` could change p
+
     def test_loop_that_can_break_is_not_flagged(self):
         src = "int main() { int x = 0; int y = 1; while (x < 3) { if (y) break; } return 0; }"
         self.assertEqual(check(src)[0], NO_ISSUES)
