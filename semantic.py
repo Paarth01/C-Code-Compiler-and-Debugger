@@ -151,6 +151,11 @@ class SemanticAnalyzer:
 
     def visit_VarDeclaration(self, node: VarDeclaration):
         node.alloc_size = 1
+        is_struct = node.type_str.startswith("STRUCT ") and not node.type_str.endswith('*')
+        if is_struct and getattr(node, 'array_size_expr', None):
+            raise SemanticError(f"Semantic Error at line {node.line}: Arrays of structs are not supported.")
+        if is_struct and node.value:
+            raise SemanticError(f"Semantic Error at line {node.line}: Initialising a struct from another value is not supported; assign its fields one by one.")
         if getattr(node, 'array_size_expr', None):
             size_type = self.analyze(node.array_size_expr)
             if size_type != 'INT': raise SemanticError("Array size must be INT.")
@@ -186,6 +191,8 @@ class SemanticAnalyzer:
             raise SemanticError(f"Semantic Error at line {node.line}: Cannot assign to address-of expression.")
             
         var_type = self.analyze(node.target)
+        if var_type and var_type.startswith("STRUCT ") and not var_type.endswith('*'):
+            raise SemanticError(f"Semantic Error at line {node.line}: Assigning a whole struct is not supported; assign its fields one by one.")
         expr_type = decay(self.analyze(node.value))
         if expr_type and expr_type != var_type:
              raise SemanticError(f"Semantic Error at line {node.line}: Type mismatch out of bounds. Expected {var_type}, got {expr_type}.")
@@ -221,10 +228,13 @@ class SemanticAnalyzer:
         idx_type = self.analyze(node.index_node)
         if idx_type != 'INT': raise SemanticError(f"Array index must be INT.")
         if not arr_type: return 'INT'
-        
-        if arr_type.endswith('*'): return arr_type[:-1]
-        elif '[' in arr_type: return arr_type.split('[')[0]
-        return 'INT'
+
+        if arr_type.endswith('*'): elem_type = arr_type[:-1]
+        elif '[' in arr_type: elem_type = arr_type.split('[')[0]
+        else: return 'INT'
+        if elem_type.startswith("STRUCT ") and not elem_type.endswith('*'):
+            raise SemanticError(f"Semantic Error at line {node.line}: Arrays of structs are not supported.")
+        return elem_type
         
     def visit_StructAccess(self, node: StructAccess):
         obj_type = self.analyze(node.object_node)

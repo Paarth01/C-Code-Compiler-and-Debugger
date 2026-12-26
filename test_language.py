@@ -134,5 +134,36 @@ class TestPointerTypes(unittest.TestCase):
                     build("struct P { int x; int y; }; int main() { struct P s; struct P t; " + body + " return 0; }")
 
 
+class TestUnsupportedStructs(unittest.TestCase):
+    """Arrays of structs and whole-struct copies compiled without error and ran wrong:
+    `ps[1].x = 2` wrote memory[0] (gcc: "1 2", Mini C: "2 2"), and `b = a` stored a's
+    address in b.x (gcc: "1 2", Mini C: "1000 0"). They are now rejected."""
+
+    def assertNotSupported(self, body):
+        from exceptions import SemanticError
+        with self.assertRaisesRegex(SemanticError, "not supported"):
+            build("struct P { int x; int y; }; int main() { " + body + " return 0; }")
+
+    def test_array_of_structs(self):
+        self.assertNotSupported("struct P ps[2]; ps[0].x = 1; ps[1].x = 2;")
+
+    def test_indexing_a_struct_pointer(self):
+        self.assertNotSupported("struct P s; int v = (&s)[0].x;")
+
+    def test_struct_assignment(self):
+        self.assertNotSupported("struct P a; struct P b; a.x = 1; a.y = 2; b = a;")
+        self.assertNotSupported("struct P a; struct P b; *(&b) = a;")
+
+    def test_struct_initialised_from_another(self):
+        self.assertNotSupported("struct P a; struct P b = a;")
+
+    def test_struct_fields_and_pointers_still_work(self):
+        src = """
+        struct P { int x; int *q; };
+        int main() { int n = 7; struct P a; a.x = 1; a.q = &n; a.x = a.x + *a.q; *a.q = 3; printf("%d %d", a.x, n); return 0; }
+        """
+        self.assertEqual(output(src), "8 3")
+
+
 if __name__ == "__main__":
     unittest.main()
