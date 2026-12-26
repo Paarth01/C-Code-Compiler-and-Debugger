@@ -274,11 +274,12 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
         return
 
     def reply(action) -> dict:
-        """with_vm for this socket: an unknown or busy session becomes an ERROR reply."""
+        """with_vm for this socket: an unknown or busy session becomes an ERROR reply.
+        session_lost tells a session that is gone (evicted) from one that is only busy."""
         try:
             return with_vm(session_id, action)
         except HTTPException as e:
-            return {"status": "ERROR", "error": e.detail}
+            return {"status": "ERROR", "error": e.detail, "session_lost": e.status_code == 404}
 
     await websocket.send_json(reply(lambda vm: vm_state(vm, "CONNECTED")))
 

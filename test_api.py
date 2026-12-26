@@ -149,7 +149,7 @@ class TestApi(unittest.TestCase):
                 ws.receive_json()
                 for action in ("step", "continue", "sync_breakpoints"):
                     ws.send_json({"action": action})
-                    self.assertEqual(ws.receive_json(), {"status": "ERROR", "error": "Session is busy"})
+                    self.assertEqual(ws.receive_json(), {"status": "ERROR", "error": "Session is busy", "session_lost": False})
         self.assertEqual(self.client.get(f"/debug/state/{sid}").json()["ip"], 0)  # nothing ran
 
     def test_concurrent_clients_never_share_a_vm(self):
@@ -196,8 +196,9 @@ class TestApi(unittest.TestCase):
             return self.client.options("/run", headers={
                 "Origin": origin, "Access-Control-Request-Method": "POST",
                 "Access-Control-Request-Headers": "content-type"})
-        ok = preflight("http://localhost:5173")
-        self.assertEqual(ok.headers.get("access-control-allow-origin"), "http://localhost:5173")
+        allowed = api.CORS_ORIGINS.split(",")[0].strip()  # whatever MINIC_CORS_ORIGINS configured
+        ok = preflight(allowed)
+        self.assertEqual(ok.headers.get("access-control-allow-origin"), allowed)
         self.assertNotIn("access-control-allow-credentials", ok.headers)
         self.assertNotIn("access-control-allow-origin", preflight("https://evil.example").headers)
 
@@ -205,6 +206,20 @@ class TestApi(unittest.TestCase):
         body = self.client.post("/debug/check", json={"source_code": "int main() { return 1 / 0; }"}).json()
         self.assertIn("Division by zero", body["explanation"])
         self.assertIn("1 / 1", body["fixed_code"])
+
+
+@unittest.skipIf(api is None, "fastapi/httpx not installed")
+class TestLostSession(unittest.TestCase):
+    def test_websocket_says_when_the_session_is_gone(self):
+        client = TestClient(api.app)
+        sid = client.post("/debug/start", json={"source_code": HELLO}).json()["session_id"]
+        with client.websocket_connect(f"/debug/ws/{sid}") as ws:
+            ws.receive_json()
+            with api.SESSIONS_LOCK:
+                api.DEBUG_SESSIONS.pop(sid)  # as LRU eviction would
+            ws.send_json({"action": "step"})
+            msg = ws.receive_json()
+            self.assertEqual((msg["status"], msg["session_lost"]), ("ERROR", True))  # the IDE leaves debug mode
 
 
 if __name__ == "__main__":

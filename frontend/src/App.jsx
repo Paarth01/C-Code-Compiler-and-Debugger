@@ -168,6 +168,9 @@ function App() {
                   setStack(msg.stack || []);
                   setStdout(msg.stdout || []);
                   handleStop();
+              } else if (msg.session_lost) {
+                  // The server dropped the session (e.g. evicted): leave debug mode, keep what is shown.
+                  handleStop();
               }
               return;
           }
