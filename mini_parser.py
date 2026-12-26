@@ -173,6 +173,8 @@ class Parser:
         update = None
         if not self.peek().type == TokenType.RPAREN:
             update = self.parse_expression()
+            if self.match(TokenType.ASSIGN):  # `i = i + 1` is an assignment, not an expression, here
+                update = Assignment(update, self.parse_expression(), line=update.line)
         self.consume(TokenType.RPAREN, "Expected ')' after for clauses")
         
         body = self.parse_statement()

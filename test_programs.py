@@ -176,5 +176,19 @@ class TestFoldingAndDivision(unittest.TestCase):
         self.assertIs(ConstantFolder().optimize(node), node)
 
 
+class TestForUpdate(unittest.TestCase):
+    """`for (...; ...; i = i + 1)` was a ParseError: the update slot took only expressions."""
+
+    def test_assignment_in_for_update(self):
+        src = "int main() { int s = 0; int i; for (i = 0; i < 10; i = i + 2) { s = s + i; } printf(\"%d %d\", s, i); return 0; }"
+        vm = run(src)
+        self.assertEqual("".join(vm.stdout), "20 10")
+        self.assertEqual(vm.stack, [])
+
+    def test_assignment_through_a_pointer_in_for_update(self):
+        src = "int main() { int i = 0; int *p = &i; for (; i < 3; *p = *p + 1) { } printf(\"%d\", i); return 0; }"
+        self.assertEqual(output(src), "3")
+
+
 if __name__ == "__main__":
     unittest.main()
