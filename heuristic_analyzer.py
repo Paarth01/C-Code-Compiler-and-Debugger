@@ -7,10 +7,9 @@ Rule-based checks behind the IDE's "Check Code" button. Not AI: two AST rules.
 analyze() returns (explanation, fixed_code). fixed_code is the source with one suggested
 edit, or the source unchanged when no edit can be placed safely.
 """
-import re
-
 from lexer import Lexer
 from mini_parser import Parser
+from tokens import TokenType
 from ast_nodes import (
     ASTNode, Program, Block, IfStatement, WhileStatement, ForStatement, BreakStatement,
     ContinueStatement, ReturnStatement, VarDeclaration, Assignment, UpdateExpression,
@@ -59,7 +58,8 @@ class HeuristicAnalyzer:
 
     def analyze(self):
         try:
-            ast = Parser(Lexer(self.source_code).tokenize()).parse_program()
+            self.tokens = Lexer(self.source_code).tokenize()
+            ast = Parser(self.tokens).parse_program()
             self.address_taken = {target_name(n.right) for n in walk(ast)
                                   if isinstance(n, UnaryOp) and n.op == '&'}
             self.visit(ast)
@@ -69,16 +69,28 @@ class HeuristicAnalyzer:
 
     # --- reporting -----------------------------------------------------------------
 
-    def _report(self, explanation, line_no=None, pattern=None, replacement=None):
+    def _report(self, explanation, zero=None):
+        """zero: the NUMBER token `0` to turn into 1, or None to suggest no edit."""
         self.issue_found = True
         self.explanation = explanation
-        if pattern and line_no and 1 <= line_no <= len(self.lines):
-            old = self.lines[line_no - 1]
-            new = re.sub(pattern, replacement, old, count=1)
-            if new != old:
-                self.lines[line_no - 1] = new
-                self.fixed_code = '\n'.join(self.lines)
-                self.explanation += f" Suggested change on line {line_no}: `{new.strip()}`."
+        if zero:
+            i, c = zero.line - 1, zero.column - 1
+            self.lines[i] = self.lines[i][:c] + '1' + self.lines[i][c + 1:]
+            self.fixed_code = '\n'.join(self.lines)
+            self.explanation += f" Suggested change on line {zero.line}: `{self.lines[i].strip()}`."
+
+    def _kind(self, i):
+        return self.tokens[i].type if 0 <= i < len(self.tokens) else None
+
+    def _zero_token(self, fits):
+        """The NUMBER token at index i with fits(i) whose source text is exactly `0`, if there is
+        exactly one. Checks the text, not token.value, so a normalised value like `00` -> `0` is skipped."""
+        hits = []
+        for i, t in enumerate(self.tokens):
+            text = self.lines[t.line - 1][t.column - 1:] if 0 < t.line <= len(self.lines) else ''
+            if t.type == TokenType.NUMBER and text[:1] == '0' and not text[1:2].isdigit() and fits(i):
+                hits.append(t)
+        return hits[0] if len(hits) == 1 else None
 
     # --- traversal -----------------------------------------------------------------
 
@@ -213,13 +225,18 @@ class HeuristicAnalyzer:
         self.visit(node.right)
         if node.op != '/' or self.issue_found:
             return
-        right = node.right
+        right, toks, kind = node.right, self.tokens, self._kind
         if isinstance(right, Literal) and right.value == '0':
-            self._report(f"Division by zero on line {node.line}: the divisor is the constant 0.",
-                         node.line, r'/\s*0\b', '/ 1')
+            # the `0` right after a `/` on this line, never text inside a string
+            zero = self._zero_token(lambda i: kind(i - 1) == TokenType.SLASH and toks[i - 1].line == node.line)
+            self._report(f"Division by zero on line {node.line}: the divisor is the constant 0.", zero)
         elif isinstance(right, Identifier) and right.name in self.known_zero:
             set_on = self.known_zero[right.name]
-            name = re.escape(right.name)
+
+            def fits(i):  # `name = 0;` / `int name = 0;` on line set_on, not a field like `a.name = 0;`
+                return (kind(i - 1) == TokenType.ASSIGN and kind(i - 2) == TokenType.IDENTIFIER
+                        and toks[i - 2].value == right.name and toks[i - 2].line == set_on
+                        and kind(i - 3) not in (TokenType.DOT, TokenType.ARROW)
+                        and kind(i + 1) in (TokenType.SEMICOLON, TokenType.RPAREN))
             self._report(f"Possible division by zero on line {node.line}: '{right.name}' still holds "
-                         f"the 0 assigned on line {set_on}.",
-                         set_on, rf'\b{name}\s*=\s*0\b', f'{right.name} = 1')
+                         f"the 0 assigned on line {set_on}.", self._zero_token(fits))

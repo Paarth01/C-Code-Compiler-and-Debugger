@@ -22,6 +22,28 @@ class TestDivisionRule(unittest.TestCase):
         self.assertIn("    int d10 = 1;", fixed)  # was "int d11 = 1;"
         self.assertIn("    int x = 100 / d10;", fixed)
 
+    def test_literal_zero_fix_leaves_strings_alone(self):
+        for line, want in (('printf("50 / 0 is %d", 5 / 0);', '50 / 0 is 5'),
+                           ('printf("10/0 = %d", 10 / 0);', '10/0 = 10')):
+            msg, fixed = check(f"int main() {{\n    {line}\n    return 0;\n}}")
+            self.assertIn("Division by zero on line 2", msg)
+            self.assertEqual(output(fixed), want)  # the string was edited and the `/ 0` kept
+
+    def test_variable_zero_fix_leaves_a_field_of_the_same_name_alone(self):
+        src = ("struct Acc { int d; int n; };\nint main() {\n    struct Acc a;\n    a.d = 0; int d = 0;\n"
+               "    a.n = 50;\n    printf(\"%d\", a.n / d);\n    return 0;\n}")
+        msg, fixed = check(src)
+        self.assertIn("'d' still holds the 0 assigned on line 4", msg)
+        self.assertIn("    a.d = 0; int d = 1;", fixed)  # was "a.d = 1; int d = 0;"
+        self.assertEqual(output(fixed), "50")
+
+    def test_no_edit_when_the_divisor_is_not_a_single_plain_0(self):
+        for line in ("int z = 10 / (0);", "int z = 1 / 0 + 2 / 0;"):
+            src = f"int main() {{\n    {line}\n    return z;\n}}"
+            msg, fixed = check(src)
+            self.assertIn("Division by zero on line 2", msg)
+            self.assertEqual(fixed, src)
+
     def test_zero_from_the_other_branch_is_ignored(self):
         src = "int main() { int c = 1; int x = 0; int d; if (c) d = 0; else x = 10 / d; return x; }"
         self.assertEqual(check(src)[0], NO_ISSUES)
