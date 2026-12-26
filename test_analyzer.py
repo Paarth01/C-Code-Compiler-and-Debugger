@@ -205,6 +205,21 @@ class TestLoopRule(unittest.TestCase):
         self.assertIn("Possible infinite loop on line 3", msg)
         self.assertEqual(fixed, src)  # `d = d + 1;` keeps `d <= d` true forever
 
+    def test_no_edit_when_the_body_declares_the_variable(self):
+        for src in ("int main() {\n    int i = 0;\n    while (i < 3) {\n        int i = 0;\n        printf(\"a\");\n    }\n"
+                    "    return 0;\n}",
+                    "int main() {\n    for (int i = 0; i < 3; ) {\n        int i = 7;\n        printf(\"a\");\n    }\n"
+                    "    return 0;\n}"):
+            msg, fixed = check(src)
+            self.assertIn("Possible infinite loop", msg)
+            self.assertEqual(fixed, src)  # `i = i + 1;` changed the body's own i: still endless
+
+    def test_edit_when_the_for_init_declares_the_variable(self):
+        src = "int main() {\n    for (int i = 0; i < 3; ) {\n        { int i = 7; }\n        printf(\"a\");\n    }\n    return 0;\n}"
+        msg, fixed = check(src)
+        self.assertIn("`i = i + 1;`", msg)  # the added line is in the for's scope, where i is the condition's
+        self.assertEqual(output(fixed), "aaa")
+
     def test_for_loops_are_checked(self):
         src = "int main() { int j = 0; for (int i = 0; j < 3; i++) { printf(\"x\"); } return 0; }"
         self.assertIn("Possible infinite loop", check(src)[0])  # for loops were never visited

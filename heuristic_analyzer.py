@@ -304,6 +304,8 @@ class HeuristicAnalyzer:
             return None, None
         if not (isinstance(body, Block) and body.statements) or isinstance(body.statements[-1], COMPOUND):
             return None, None
+        if any(isinstance(s, VarDeclaration) and s.var_name == var for s in body.statements):
+            return None, None  # the added line would change the body's own `int var`, not the condition's
         if any(isinstance(n, ContinueStatement) for n in walk(body, into_loops=False)):
             return None, None  # a `continue` would skip a line added at the end of the body
         line_no = body.statements[-1].line
