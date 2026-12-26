@@ -196,7 +196,7 @@ curl -s -X POST http://127.0.0.1:8000/compile -H "Content-Type: application/json
 
 ```bash
 pip install httpx                      # only for test_api.py (FastAPI's TestClient); it is skipped without it
-python -m unittest discover -v         # 164 tests
+python -m unittest discover -v         # 170 tests
 ```
 
 | File | Covers |
