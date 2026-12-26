@@ -314,5 +314,17 @@ class TestFinalReview(unittest.TestCase):
         src = "int main() { int **m; m = malloc(2); m[0] = malloc(1); m[0][0] = 5; int x = 5; int *p = &x; int *q = &*p; *q = 6; printf(\"%d %d\", m[0][0], x); return 0; }"
         self.assertEqual(output(src), "5 6")  # was a type mismatch, then an IR exception
 
+class TestCodeRabbitReview(unittest.TestCase):
+    """Findings from the CodeRabbit review of PR #2; expected values are gcc 6.3's."""
+
+    def test_dereferencing_a_pointer_to_an_array_gives_the_array(self):
+        src = "int main() { int a[2]; a[0] = 7; a[1] = 9; int *p; p = *(&a); printf(\"%d\", p[1]); return 0; }"
+        self.assertEqual(output(src), "9")  # LOAD_PTR read a[0] (7) as the address
+
+    def test_malloc_beyond_the_32_bit_address_range_is_null(self):
+        src = "int main() { int *p = malloc(2147483647); int *q = malloc(1); *q = 7; printf(\"%d %d %d\", *q, q[0], p == 0); return 0; }"
+        self.assertEqual(output(src), "7 7 1")  # q's address used to wrap negative in q[0]
+
+
 if __name__ == "__main__":
     unittest.main()

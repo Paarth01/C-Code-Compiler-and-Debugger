@@ -367,7 +367,8 @@ class IRGenerator:
                 raise Exception("IR Error: Address-of requires identifier, array access, or struct access.")
         elif node.op == '*':
             self._visit(node.right)
-            if not is_struct(getattr(node, 'type_info', '')):  # *p for a struct is its address, as for p.x
+            result = getattr(node, 'type_info', '') or ''
+            if not (is_struct(result) or result.endswith('[]')):  # a struct or array is used through its address
                 self.emit("LOAD_PTR", line=node.line)
 
     def visit_UpdateExpression(self, node: UpdateExpression):

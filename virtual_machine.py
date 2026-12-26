@@ -243,7 +243,9 @@ class VirtualMachine:
             
         elif opcode == "MALLOC":
             size = self.stack.pop()
-            if size < 0:  # NULL, as C's malloc gives for an impossible size; never move the heap back
+            if size < 0 or self.heap_addr + size > 2**31 - 1:
+                # NULL, as C's malloc gives for an impossible size: never move the heap back, and never
+                # hand out addresses that 32-bit pointer arithmetic (ADD wraps) cannot reach
                 self.stack.append(0)
             else:
                 self.stack.append(self.heap_addr)
